@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 import datasets
+import multiprocess
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -132,25 +133,54 @@ def reject_self_capturing_fn(func: Callable, num_proc: int | None, operation: st
         )
 
 
-def _load_map_callable(payload: bytes, cache_key: str) -> Callable:
-    """The bare callable a :class:`_PickledOnceCallable` pickled; ``cache_key`` only enters the fingerprint."""
+# The callables of the operations now running, by cache name: the workers of a fork-started pool hold them already.
+_INHERITED_MAP_CALLABLES: dict[str, Callable] = {}
+
+
+def _workers_inherit_callables() -> bool:
+    """Whether a pool's workers are forks that may run the parent's callable as it is. Not under
+    ``TOKENIZERS_PARALLELISM=true``: a forked tokenizer whose thread pool the parent has used can deadlock."""
+    if multiprocess.get_start_method() != "fork":
+        return False
+    return os.environ.get("TOKENIZERS_PARALLELISM", "").strip().lower() not in {"true", "1", "yes", "on"}
+
+
+def _load_map_callable(payload: bytes | None, cache_key: str) -> Callable:
+    """The bare callable of a :class:`_PickledOnceCallable`: the one this process inherited, else the pickled one.
+    ``cache_key`` also enters the fingerprint."""
+    inherited = _INHERITED_MAP_CALLABLES.get(cache_key)
+    if inherited is not None:
+        return inherited
+    if payload is None:
+        raise RuntimeError(f"The map callable of {cache_key} was neither inherited by this process nor pickled.")
     return ForkingPickler.loads(payload)
 
 
 class _PickledOnceCallable:
-    """A multi-worker map callable that pickles itself once: ``datasets`` pickles the callable into each task serially,
-    about a second each for a captured tokenizer. ``cache_key`` rides along so the fingerprint ``datasets`` takes of
-    the bytes, which hold no helper's source, changes with the cache name."""
+    """A multi-worker map callable that reaches the workers once: ``datasets`` pickles the callable into each task
+    serially, about a second each for a captured tokenizer. Where the workers are forks they inherit it, registered
+    here until :meth:`release`, and nothing is pickled; elsewhere it pickles itself once. ``cache_key`` rides along
+    so the fingerprint ``datasets`` takes of the bytes, which hold no helper's source, changes with the cache name."""
 
     def __init__(self, fn: Callable, fn_kwargs: dict | None, cache_key: str):
         self._fn = functools.partial(fn, **fn_kwargs) if fn_kwargs else fn
         self._cache_key = cache_key
         self._payload: bytes | None = None
+        self._inherited = _workers_inherit_callables()
+        if self._inherited:
+            _INHERITED_MAP_CALLABLES[cache_key] = self._fn
 
     def __call__(self, *args, **kwargs):
         return self._fn(*args, **kwargs)
 
+    def release(self) -> None:
+        """Once the operation has returned: its pool is gone, so the registry need not hold the callable."""
+        if self._inherited:
+            _INHERITED_MAP_CALLABLES.pop(self._cache_key, None)
+
     def __reduce__(self):
+        if self._inherited and self._cache_key in _INHERITED_MAP_CALLABLES:
+            return _load_map_callable, (None, self._cache_key)
         if self._payload is None:
             # The pickler the pool's task queue uses, so a worker rebuilds what a per-task pickle would carry.
             self._payload = bytes(ForkingPickler.dumps(self._fn))
@@ -270,13 +300,17 @@ def _cached_map_or_filter(
     else:
         work = _operation_work(operation, dataset, fn, desc, op_kwargs)
 
-    return coordinated_dataset_operation(
-        work,
-        dataset=dataset,
-        operation_name=operation_name,
-        num_proc=num_proc,
-        cache_file_name=cache_file_name,
-    )
+    try:
+        return coordinated_dataset_operation(
+            work,
+            dataset=dataset,
+            operation_name=operation_name,
+            num_proc=num_proc,
+            cache_file_name=cache_file_name,
+        )
+    finally:
+        if isinstance(fn, _PickledOnceCallable):
+            fn.release()
 
 
 def coordinated_map(
