@@ -3,6 +3,9 @@
 import logging
 from typing import Any
 
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 from datasets import Dataset, DatasetDict
 
 from halo.runtime.ranks import is_local_main_process
@@ -61,6 +64,22 @@ def is_valid_example(row: dict[str, Any], filter_field: str = "input_ids") -> bo
         return False
     mask = row.get("attention_mask")
     return mask is None or any(mask)
+
+
+def are_valid_token_rows(table: pa.Table) -> pa.BooleanArray:
+    """:func:`is_valid_example` over an Arrow batch of tokenized rows, for a batched filter of an Arrow-formatted
+    dataset whose ``input_ids`` is a list of integers: no row is decoded into Python lists."""
+    lengths = pc.fill_null(pc.list_value_length(table.column("input_ids")), 0).to_numpy()
+    valid = lengths > 0
+    if "attention_mask" in table.column_names:
+        mask = table.column("attention_mask").combine_chunks()
+        if isinstance(mask, pa.ChunkedArray):
+            mask = pa.concat_arrays(mask.chunks) if mask.num_chunks else pa.array([], type=mask.type)
+        parents = pc.list_parent_indices(mask).to_numpy()
+        attended = pc.fill_null(pc.list_flatten(mask), 0).to_numpy(zero_copy_only=False) != 0
+        any_attended = np.bincount(parents[attended], minlength=len(mask)) > 0
+        valid &= any_attended | ~pc.is_valid(mask).to_numpy(zero_copy_only=False)
+    return pa.array(valid)
 
 
 def dataset_total_size(dataset: Dataset | DatasetDict) -> int:

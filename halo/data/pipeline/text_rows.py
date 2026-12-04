@@ -4,6 +4,8 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
+import pyarrow as pa
 from transformers import PreTrainedTokenizer
 
 from halo.data.chat_render import (
@@ -180,3 +182,54 @@ def build_text_row_processor(
         return {"input_ids": ids, "attention_mask": [1] * len(ids)}
 
     return process_row
+
+
+def build_text_table_processor(
+    tokenizer: PreTrainedTokenizer,
+    max_length: int,
+    text_field: str = "text",
+    append_eos: bool = True,
+    truncate: bool = True,
+) -> Callable[[pa.Table], pa.Table] | None:
+    """:func:`build_text_row_processor` over an Arrow batch, for a batched map of an Arrow-formatted dataset: the same
+    ids, EOS, truncation and rejection row, written as two flat buffers per batch, so no row passes through Python
+    lists. None where the tokenizer has no fast backend, or one that truncates or pads on its own, which the row
+    processor's ``tokenizer(...)`` call switches off and a backend call would not."""
+    backend = getattr(tokenizer, "backend_tokenizer", None) if getattr(tokenizer, "is_fast", False) else None
+    if backend is None or backend.truncation is not None or backend.padding is not None:
+        return None
+    eos_id = tokenizer.eos_token_id
+    add_eos = append_eos and eos_id is not None
+    cap = (max_length - 1 if add_eos else max_length) if truncate else None
+
+    def process_table(table: pa.Table) -> pa.Table:
+        texts = table.column(text_field).to_pylist()
+        kept = [index for index, text in enumerate(texts) if isinstance(text, str) and text]
+        backend = tokenizer.backend_tokenizer
+        # The offsets-free encode where the backend has one: the ids are the same.
+        encode = getattr(backend, "encode_batch_fast", backend.encode_batch)
+        encodings = encode([texts[index] for index in kept], add_special_tokens=False)
+        # One slot per row for the rejection row's single 0, which a kept row overwrites with its own length.
+        lengths = np.ones(len(texts), dtype=np.int64)
+        for index, encoding in zip(kept, encodings, strict=True):
+            length = len(encoding) if cap is None else min(len(encoding), cap)
+            lengths[index] = length + add_eos
+        offsets = np.zeros(len(texts) + 1, dtype=np.int32)
+        np.cumsum(lengths, out=offsets[1:])
+        input_ids = np.zeros(int(offsets[-1]), dtype=np.int32)
+        attention_mask = np.zeros(int(offsets[-1]), dtype=np.int8)
+        for index, encoding in zip(kept, encodings, strict=True):
+            start, end = int(offsets[index]), int(offsets[index + 1])
+            input_ids[start : end - add_eos] = encoding.ids[: end - add_eos - start]
+            if add_eos:
+                input_ids[end - 1] = eos_id
+            attention_mask[start:end] = 1
+        arrow_offsets = pa.array(offsets)
+        return pa.table(
+            {
+                "input_ids": pa.ListArray.from_arrays(arrow_offsets, pa.array(input_ids)),
+                "attention_mask": pa.ListArray.from_arrays(arrow_offsets, pa.array(attention_mask)),
+            }
+        )
+
+    return process_table
