@@ -46,6 +46,9 @@ _scratch_cache_dir: str | None = None
 # The rows TRL's ``pack_dataset`` packs as one unit: its batched map leaves ``batch_size`` at the datasets default.
 _PACK_BATCH_ROWS = inspect.signature(Dataset.map).parameters["batch_size"].default
 
+# The row ranges one call of a :func:`coordinated_weighted_map` function takes: a call spans this many range weights.
+_WEIGHTED_RANGES_PER_CALL = 16
+
 
 def _pack_wrapped_with_document_lengths(examples: pa.Table, seq_length: int) -> pa.Table:
     """TRL's wrapped pack plus the ``seq_lengths`` its chunks lack: each row's pieces of the source documents, cut at
@@ -498,11 +501,92 @@ def coordinated_map_and_filter(
     return filtered
 
 
-def _pack_batches(batch_starts: pa.Table, rows: Dataset, seq_length: int, strategy: str) -> pa.Table:
-    """Packed rows of each ``_PACK_BATCH_ROWS``-row batch from a ``batch_start``, packed alone as in TRL's map."""
-    packer = _TRL_PACKERS[strategy]
-    starts = batch_starts.column("batch_start").to_pylist()
-    return pa.concat_tables([packer(rows[start : start + _PACK_BATCH_ROWS], seq_length) for start in starts])
+def _map_row_ranges(ranges: pa.Table, rows: Dataset, table_fn: Callable[[pa.Table], pa.Table]) -> pa.Table:
+    """``table_fn`` of the rows a batch of adjacent ranges spans, as one table."""
+    return table_fn(rows[ranges.column("start")[0].as_py() : ranges.column("end")[-1].as_py()])
+
+
+def _row_range_map_work(
+    rows: Dataset,
+    cuts: np.ndarray,
+    table_fn: Callable[[pa.Table], pa.Table],
+    ranges_per_call: int,
+    desc: str,
+    num_proc: int,
+    cache_file_name: str,
+) -> tuple[Callable[..., Dataset], int]:
+    """A map of ``table_fn`` over the Arrow-formatted ``rows`` between consecutive ``cuts``, ``ranges_per_call``
+    ranges a call, as :func:`coordinated_dataset_operation` work with its worker count. ``datasets`` splits a map's
+    input rows among the workers contiguously and evenly, so the input is the ranges and the cuts decide what a
+    worker gets. The count is at most one worker a range: no idle worker, and no ``datasets`` warning about one."""
+    ranges = Dataset.from_dict({"start": cuts[:-1], "end": cuts[1:]}).with_format("arrow")
+    num_proc = max(1, min(num_proc, len(ranges)))
+    map_ranges = functools.partial(_map_row_ranges, rows=rows, table_fn=table_fn)
+    if _maps_in_workers(num_proc):
+        map_ranges = _PickledOnceCallable(map_ranges, None, cache_file_name)
+
+    def work(**operation_kwargs) -> Dataset:
+        return ranges.map(
+            map_ranges,
+            batched=True,
+            batch_size=ranges_per_call,
+            remove_columns=ranges.column_names,
+            desc=desc,
+            **operation_kwargs,
+        )
+
+    return work, num_proc
+
+
+def _weighted_cuts(weights: np.ndarray, range_weight: int) -> np.ndarray:
+    """Row cuts, first row to row count, each range ending at the row that takes the running weight past the next
+    multiple of ``range_weight``: a function of the rows alone, so shard files a stopped run left fit any later
+    worker count."""
+    ends = np.cumsum(weights, dtype=np.int64)
+    total = int(ends[-1]) if len(ends) else 0
+    inner = np.searchsorted(ends, np.arange(range_weight, total, range_weight)) + 1
+    # Unique: a row heavier than ``range_weight`` crosses several multiples.
+    return np.unique(np.concatenate(([0], inner, [len(ends)])))
+
+
+def coordinated_weighted_map(
+    dataset: Dataset,
+    table_fn: Callable[[pa.Table], pa.Table],
+    weights: np.ndarray,
+    range_weight: int,
+    desc: str,
+    num_proc: int = DATASET_NUM_PROC,
+) -> Dataset:
+    """COLLECTIVE: a deterministically-cached batched map of ``table_fn`` over the rows of ``dataset`` as Arrow
+    tables, in order and without the source columns, whose workers take equal shares of ``weights`` (each row's cost,
+    as its text bytes) where :func:`coordinated_map`'s take equal row counts, the slowest of which holds the map."""
+    if len(weights) != len(dataset):
+        raise ValueError(f"{desc}: {len(weights)} row weights for {len(dataset)} rows.")
+    # The cut enters the name: shard files of a row-count cut or of other ranges hold other rows.
+    cache_file_name = map_cache_file_name(
+        "map",
+        table_fn,
+        dataset,
+        desc,
+        {"batched": True},
+        cache_key_extras={"range_weight": range_weight, "ranges_per_call": _WEIGHTED_RANGES_PER_CALL},
+    )
+    work, num_proc = _row_range_map_work(
+        dataset.with_format("arrow"),
+        _weighted_cuts(weights, range_weight),
+        table_fn,
+        _WEIGHTED_RANGES_PER_CALL,
+        desc,
+        num_proc,
+        cache_file_name,
+    )
+    return coordinated_dataset_operation(
+        work,
+        dataset=dataset,
+        operation_name=f"map operation ({desc})",
+        num_proc=num_proc,
+        cache_file_name=cache_file_name,
+    )
 
 
 def coordinated_pack(
@@ -522,21 +606,21 @@ def coordinated_pack(
     # Wrapped rows once packed without ``seq_lengths``: a distinct name never serves those.
     cache_strategy = "wrapped_documents" if strategy == "wrapped" else strategy
     cache_file_name = packed_cache_file_name(documents, cache_strategy, seq_length, split)
-    # Workers split the map's input contiguously at any boundary, so its rows are the batches, never the documents.
-    batch_starts = Dataset.from_dict({"batch_start": list(range(0, len(dataset), _PACK_BATCH_ROWS))})
-    num_proc = max(1, min(num_proc, len(batch_starts)))  # no idle worker, and no datasets warning about one
-    pack = functools.partial(
-        _pack_batches, rows=documents.with_format("arrow"), seq_length=seq_length, strategy=strategy
+    # One range a batch, one batch a call: a worker packs whole batches wherever its share of the rows starts.
+    map_batches, num_proc = _row_range_map_work(
+        documents.with_format("arrow"),
+        np.append(np.arange(0, len(dataset), _PACK_BATCH_ROWS), len(dataset)),
+        functools.partial(_TRL_PACKERS[strategy], seq_length=seq_length),
+        1,
+        operation_name,
+        num_proc,
+        cache_file_name,
     )
-    if _maps_in_workers(num_proc):
-        pack = _PickledOnceCallable(pack, None, cache_file_name)
 
     def pack_rows(**operation_kwargs) -> Dataset:
         if not len(dataset):  # inside the work, so a rank's empty shard raises on every rank
             raise ValueError(f"Cannot pack the {split} split: it has no rows.")
-        return batch_starts.with_format("arrow").map(
-            pack, batched=True, batch_size=1, remove_columns=["batch_start"], desc=operation_name, **operation_kwargs
-        )
+        return map_batches(**operation_kwargs)
 
     packed = coordinated_dataset_operation(
         pack_rows, dataset=dataset, operation_name=operation_name, num_proc=num_proc, cache_file_name=cache_file_name

@@ -5,6 +5,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 import torch
 from datasets import Dataset, Features, Value
 from jinja2 import TemplateError
@@ -21,7 +24,12 @@ from halo.data.completion_spans import (
     resolve_span_bounds,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.coordinated_map import (
+    coordinated_filter,
+    coordinated_map,
+    coordinated_weighted_map,
+    resolve_map_num_proc,
+)
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import (
     build_chat_row_processor,
@@ -64,6 +72,11 @@ _VLM_ROW_DATA_ERRORS = (
 
 # Rows the fully-masked-labels refusal probes at each end of a baked split.
 _LABEL_PROBE_ROWS = 64
+
+
+# The text bytes of one row range the raw-text map hands its workers: small against a worker's share, so the shares
+# come out even, and sixteen of them a tokenizer call.
+_TEXT_BYTES_PER_RANGE = 1 << 18
 
 
 def _completion_only_labels(
@@ -216,6 +229,15 @@ def _text_table_processor(
     )
 
 
+def _text_byte_weights(dataset: Dataset, text_field: str) -> np.ndarray:
+    """Each row's share of the tokenizing work: its text bytes, and one for the row itself, all a row of no text
+    costs (a null, or any value of a column that holds no strings, which the processor rejects)."""
+    text = dataset.with_format("arrow").select_columns([text_field])[:].column(text_field)
+    if not (pa.types.is_string(text.type) or pa.types.is_large_string(text.type)):
+        return np.ones(len(dataset), dtype=np.int64)
+    return 1 + pc.binary_length(text).fill_null(0).to_numpy().astype(np.int64)
+
+
 def _bake_labels(
     tokenized: Dataset,
     tokenizer: PreTrainedTokenizer,
@@ -275,19 +297,27 @@ def tokenize_dataset(
 
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
     table_processor = _text_table_processor(config, tokenizer, dataset)
+    desc = f"tokenizing {split_name}"
+    num_proc = resolve_map_num_proc(config.num_proc)
     if table_processor is None:
-        source, processor, batching = dataset, _row_processor(config, tokenizer, eos_token_ids), {}
+        tokenized = coordinated_map(
+            dataset,
+            _row_processor(config, tokenizer, eos_token_ids),
+            desc=desc,
+            num_proc=num_proc,
+            # Every source column goes, as at runtime: a source `labels` column would otherwise be baked as targets.
+            remove_columns=list(dataset.column_names),
+        )
     else:
-        source, processor, batching = dataset.with_format("arrow"), table_processor, {"batched": True}
-    tokenized = coordinated_map(
-        source,
-        processor,
-        desc=f"tokenizing {split_name}",
-        num_proc=resolve_map_num_proc(config.num_proc),
-        # Every source column goes, as at runtime: a source `labels` column would otherwise be baked as targets.
-        remove_columns=list(dataset.column_names),
-        **batching,
-    )
+        # Documents differ in length many times over, so equal row counts would leave one worker the longest share.
+        tokenized = coordinated_weighted_map(
+            dataset,
+            table_processor,
+            _text_byte_weights(dataset, config.text_field),
+            _TEXT_BYTES_PER_RANGE,
+            desc=desc,
+            num_proc=num_proc,
+        )
     dropped = {
         "stage": "tokenization",
         "cause": (
