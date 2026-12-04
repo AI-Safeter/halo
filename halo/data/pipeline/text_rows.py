@@ -223,21 +223,21 @@ def build_text_table_processor(
     def process_table(table: pa.Table) -> pa.Table:
         texts = table.column(text_field).to_pylist()
         encodings = iter(_encode_texts(tokenizer, [text for text in texts if isinstance(text, str) and text]))
-        # Per emitted row its encoding and token count; a rejection row has no encoding and the count of its single 0.
+        # Per emitted row its kept ids and token count; a rejection row has no ids and the count of its single 0.
         rows = []
         for text in texts:
-            encoding = next(encodings) if isinstance(text, str) and text else None
-            count = 1 if encoding is None else len(range(len(encoding))[:cap]) + add_eos
-            if not drop_rejected or (encoding is not None and count):
-                rows.append((encoding, count))
+            ids = next(encodings).ids[:cap] if isinstance(text, str) and text else None
+            count = 1 if ids is None else len(ids) + add_eos
+            if not drop_rejected or (ids is not None and count):
+                rows.append((ids, count))
         offsets = np.zeros(len(rows) + 1, dtype=np.int32)
         np.cumsum([count for _, count in rows], out=offsets[1:])
         input_ids = np.zeros(int(offsets[-1]), dtype=np.int32)
         attention_mask = np.zeros(int(offsets[-1]), dtype=np.int8)
-        for (encoding, _), start, end in zip(rows, offsets[:-1].tolist(), offsets[1:].tolist(), strict=True):
-            if encoding is None:
+        for (ids, _), start, end in zip(rows, offsets[:-1].tolist(), offsets[1:].tolist(), strict=True):
+            if ids is None:
                 continue
-            input_ids[start : end - add_eos] = encoding.ids[:cap]
+            input_ids[start : end - add_eos] = ids
             if add_eos:
                 input_ids[end - 1] = eos_id
             attention_mask[start:end] = 1
