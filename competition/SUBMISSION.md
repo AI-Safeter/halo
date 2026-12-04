@@ -19,11 +19,11 @@ The raw-text bake encoded one row per map call, returned Python lists, and then 
 
 ## Result
 
-Reference row `gemma4-26b-a4b-tokenization-cpu16`, CPU only, 16 map workers on CPUs 0-15, 3 interleaved repeats per side, base `85b2d5569cf63d621ebe72243f0675e353854675`, head `d266049f`: 2,738,851.1 text-tokens/s without the change and 5,631,186.2 with it, a gain of 2.0560. The checks `inputs`, `batch_digests`, `cold_launches` and `whole_launch` passed on every repeat.
+Reference row `gemma4-26b-a4b-tokenization-cpu16`, CPU only, 16 map workers on CPUs 0-15, 3 interleaved repeats per side, base `85b2d5569cf63d621ebe72243f0675e353854675`, head `218f24af`: 2,881,881.2 text-tokens/s without the change and 5,763,980.6 with it, a gain of 2.0001. The checks `inputs`, `batch_digests`, `cold_launches` and `whole_launch` passed on every repeat.
 
-- whole sample: 2,738,851.1 → 5,631,186.2 text-tokens/s
+- whole sample: 2,881,881.2 → 5,763,980.6 text-tokens/s
 
-Measured outside the Halo image, in a Python 3.12 environment built from `uv.lock`, on a shared host whose other jobs ran throughout; the point's noise margin was 15.2%. The run's files are in `competition/artifacts/opt-gemma/run-d266049f`.
+Measured outside the Halo image, in a Python 3.12 environment built from `uv.lock`, on a shared host whose other jobs ran throughout; the point's noise margin was 2.5%. The run's files are in `competition/artifacts/opt-gemma/run-218f24af`.
 
 ## How to reproduce
 
