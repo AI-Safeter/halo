@@ -127,8 +127,21 @@ def _drop_rejected_rows(
         num_proc=resolve_map_num_proc(config.num_proc),
         batched=True,
     ).with_format(tokenized.format["type"])
-    filtered_len = len(tokenized)
+    _report_dropped_rows(original_len, len(tokenized), config, split_name, stage=stage, cause=cause, context=context)
+    return tokenized
 
+
+def _report_dropped_rows(
+    original_len: int,
+    filtered_len: int,
+    config: PreprocessingConfig,
+    split_name: str,
+    *,
+    stage: str,
+    cause: str,
+    context: str,
+) -> None:
+    """What :func:`_drop_rejected_rows` says of the rows it dropped, for a map that dropped them itself."""
     if original_len > 0 and filtered_len == 0:
         raise ValueError(
             f"Every example in the '{split_name}' split was dropped during {stage} "
@@ -137,7 +150,6 @@ def _drop_rejected_rows(
         )
 
     report_rejected_rows(original_len, filtered_len, context)
-    return tokenized
 
 
 def _reject_fully_masked_labels(tokenized: Dataset, split_name: str) -> None:
@@ -190,6 +202,7 @@ def _text_table_processor(config: PreprocessingConfig, tokenizer: PreTrainedToke
         text_field=config.text_field,
         append_eos=config.append_eos,
         truncate=not config.pack_sequences,
+        drop_rejected=True,
     )
 
 
@@ -265,17 +278,19 @@ def tokenize_dataset(
         remove_columns=list(dataset.column_names),
         **batching,
     ).with_format(dataset.format["type"])
-    tokenized = _drop_rejected_rows(
-        tokenized,
-        config,
-        split_name,
-        stage="tokenization",
-        cause=(
+    dropped = {
+        "stage": "tokenization",
+        "cause": (
             "a wrong field name (check conversation_field / text_field) or an "
             "assistant_message_template that does not match the rendered assistant turn"
         ),
-        context=f"tokenization of '{split_name}' (rows over max_length={config.max_length})",
-    )
+        "context": f"tokenization of '{split_name}' (rows over max_length={config.max_length})",
+    }
+    if table_processor is None:
+        tokenized = _drop_rejected_rows(tokenized, config, split_name, **dropped)
+    else:
+        # The batch map left the rejected rows out itself, which spares the split a second pass and a second pool.
+        _report_dropped_rows(len(dataset), len(tokenized), config, split_name, **dropped)
     tokenized = _bake_labels(tokenized, tokenizer, config, split_name, eos_token_ids)
     _reject_fully_masked_labels(tokenized, split_name)
     return tokenized

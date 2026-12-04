@@ -65,7 +65,11 @@ def test_table_processor_matches_the_row_processor(append_eos, truncate, max_len
 
     table = process_table(pa.table({"text": pa.array(_TEXTS, type=text_type), "id": list(range(len(_TEXTS)))}))
 
-    assert _rows(table) == [process_row({"text": text}) for text in _TEXTS]
+    by_rows = [process_row({"text": text}) for text in _TEXTS]
+    assert _rows(table) == by_rows
+    kept = build_text_table_processor(tokenizer, **knobs, drop_rejected=True)(pa.table({"text": _TEXTS}))
+    assert _rows(kept) == [row for row in by_rows if is_valid_example(row)]
+    assert kept.schema == table.schema
     assert table.schema.field("input_ids").type == pa.list_(pa.int32())
     assert table.schema.field("attention_mask").type == pa.list_(pa.int8())
 
