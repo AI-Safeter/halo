@@ -39,7 +39,7 @@ nothing
 
 ## Limits
 
-Only the raw-text bake of a plain string column of an unformatted dataset on the `hf` tokenizer backend takes the batch path; chat and VLM rows, slow tokenizers, the gigatoken backend, formatted datasets and other column types keep the row path. Workers inherit the callable only under the fork start method and not under `TOKENIZERS_PARALLELISM=true`. The tokenizer load and the sample load are unchanged. Not measured in the Halo image at the final commit, on an idle host, or on other tokenizers' rows.
+Only the raw-text bake of a plain string column of an unformatted dataset on the `hf` tokenizer backend takes the batch path; chat and VLM rows, slow tokenizers, the gigatoken backend, formatted datasets and other column types keep the row path. Workers inherit the callable only under the fork start method. The tokenizer load and the sample load are unchanged. Not measured in the Halo image at the final commit, on an idle host, or on other tokenizers' rows.
 
 ## Acknowledgment
 

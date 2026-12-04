@@ -179,7 +179,7 @@ def test_forked_workers_inherit_the_callable_and_other_workers_unpickle_it(monke
     assert "cache-a.arrow" not in coordinated_map_module._inherited_map_callables
     assert pickle.loads(pickle.dumps(inherited))(4) == 8
 
-    monkeypatch.setenv("TOKENIZERS_PARALLELISM", "true")
+    monkeypatch.setattr(coordinated_map_module.multiprocess, "get_start_method", lambda: "spawn")
     pickled = _PickledOnceCallable(_double, None, "cache-b.arrow")
     assert "cache-b.arrow" not in coordinated_map_module._inherited_map_callables
     assert pickle.loads(pickle.dumps(pickled))(4) == 8

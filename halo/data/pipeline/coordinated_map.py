@@ -138,11 +138,8 @@ _inherited_map_callables: dict[str, Callable] = {}
 
 
 def _workers_inherit_callables() -> bool:
-    """Whether a pool's workers are forks that may run the parent's callable as it is. Not under
-    ``TOKENIZERS_PARALLELISM=true``: a forked tokenizer whose thread pool the parent has used can deadlock."""
-    if multiprocess.get_start_method() != "fork":
-        return False
-    return os.environ.get("TOKENIZERS_PARALLELISM", "").strip().lower() not in {"true", "1", "yes", "on"}
+    """Whether a pool's workers are forks, which hold the parent's callable as it is."""
+    return multiprocess.get_start_method() == "fork"
 
 
 def _load_map_callable(payload: bytes | None, cache_key: str) -> Callable:
