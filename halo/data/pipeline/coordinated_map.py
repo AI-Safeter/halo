@@ -134,7 +134,7 @@ def reject_self_capturing_fn(func: Callable, num_proc: int | None, operation: st
 
 
 # The callables of the operations now running, by cache name: the workers of a fork-started pool hold them already.
-_INHERITED_MAP_CALLABLES: dict[str, Callable] = {}
+_inherited_map_callables: dict[str, Callable] = {}
 
 
 def _workers_inherit_callables() -> bool:
@@ -148,7 +148,7 @@ def _workers_inherit_callables() -> bool:
 def _load_map_callable(payload: bytes | None, cache_key: str) -> Callable:
     """The bare callable of a :class:`_PickledOnceCallable`: the one this process inherited, else the pickled one.
     ``cache_key`` also enters the fingerprint."""
-    inherited = _INHERITED_MAP_CALLABLES.get(cache_key)
+    inherited = _inherited_map_callables.get(cache_key)
     if inherited is not None:
         return inherited
     if payload is None:
@@ -168,7 +168,7 @@ class _PickledOnceCallable:
         self._payload: bytes | None = None
         self._inherited = _workers_inherit_callables()
         if self._inherited:
-            _INHERITED_MAP_CALLABLES[cache_key] = self._fn
+            _inherited_map_callables[cache_key] = self._fn
 
     def __call__(self, *args, **kwargs):
         return self._fn(*args, **kwargs)
@@ -176,10 +176,10 @@ class _PickledOnceCallable:
     def release(self) -> None:
         """Once the operation has returned: its pool is gone, so the registry need not hold the callable."""
         if self._inherited:
-            _INHERITED_MAP_CALLABLES.pop(self._cache_key, None)
+            _inherited_map_callables.pop(self._cache_key, None)
 
     def __reduce__(self):
-        if self._inherited and self._cache_key in _INHERITED_MAP_CALLABLES:
+        if self._inherited and self._cache_key in _inherited_map_callables:
             return _load_map_callable, (None, self._cache_key)
         if self._payload is None:
             # The pickler the pool's task queue uses, so a worker rebuilds what a per-task pickle would carry.
