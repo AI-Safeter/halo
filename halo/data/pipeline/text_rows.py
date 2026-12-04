@@ -184,6 +184,22 @@ def build_text_row_processor(
     return process_row
 
 
+def _encode_texts(tokenizer: PreTrainedTokenizer, texts: list[str]) -> list[Any]:
+    """The backend encodings ``tokenizer(texts, add_special_tokens=False, truncation=False)`` holds. That call first
+    sets the backend's truncation, padding and special-token splitting; where they already stand as it would set
+    them, the backend encodes directly, by its offsets-free call where it has one: the ids are the same."""
+    backend = tokenizer.backend_tokenizer
+    as_the_call_sets_it = (
+        backend.truncation is None
+        and backend.padding is None
+        and backend.encode_special_tokens == tokenizer.split_special_tokens
+    )
+    if not as_the_call_sets_it:
+        return tokenizer(texts, add_special_tokens=False, truncation=False).encodings
+    encode = getattr(backend, "encode_batch_fast", backend.encode_batch)
+    return encode(texts, add_special_tokens=False)
+
+
 def build_text_table_processor(
     tokenizer: PreTrainedTokenizer,
     max_length: int,
@@ -192,31 +208,26 @@ def build_text_table_processor(
     truncate: bool = True,
     drop_rejected: bool = False,
 ) -> Callable[[pa.Table], pa.Table] | None:
-    """:func:`build_text_row_processor` over an Arrow batch, for a batched map of an Arrow-formatted dataset: the same
-    ids, EOS, truncation and rejection row, written as two flat buffers per batch, so no row passes through Python
-    lists. ``drop_rejected`` leaves out the rows :func:`~halo.data.pipeline.rejected_rows.is_valid_example` would
-    drop, the rejection rows and the rows of no token, so the map needs no filter after it. None where the tokenizer
-    has no fast backend, or one that truncates or pads on its own, which the row processor's ``tokenizer(...)`` call
-    switches off and a backend call would not."""
-    backend = getattr(tokenizer, "backend_tokenizer", None) if getattr(tokenizer, "is_fast", False) else None
-    if backend is None or backend.truncation is not None or backend.padding is not None:
+    """:func:`build_text_row_processor` over an Arrow batch of a string column, for a batched map of an
+    Arrow-formatted dataset: the same ids, EOS, truncation and rejection row, written as two flat buffers per batch,
+    so no row passes through Python lists. ``drop_rejected`` leaves out the rows
+    :func:`~halo.data.pipeline.rejected_rows.is_valid_example` would drop, the rejection rows and the rows of no
+    token, so the map needs no filter after it. None for a tokenizer with no fast backend."""
+    if not getattr(tokenizer, "is_fast", False) or getattr(tokenizer, "backend_tokenizer", None) is None:
         return None
     eos_id = tokenizer.eos_token_id
     add_eos = append_eos and eos_id is not None
+    # The row processor's slice, None where it takes none; a cap below zero cuts from the end there, so here too.
     cap = (max_length - 1 if add_eos else max_length) if truncate else None
 
     def process_table(table: pa.Table) -> pa.Table:
         texts = table.column(text_field).to_pylist()
-        backend = tokenizer.backend_tokenizer
-        # The offsets-free encode where the backend has one: the ids are the same.
-        encode = getattr(backend, "encode_batch_fast", backend.encode_batch)
-        encodings = iter(encode([text for text in texts if isinstance(text, str) and text], add_special_tokens=False))
+        encodings = iter(_encode_texts(tokenizer, [text for text in texts if isinstance(text, str) and text]))
         # Per emitted row its encoding and token count; a rejection row has no encoding and the count of its single 0.
         rows = []
         for text in texts:
             encoding = next(encodings) if isinstance(text, str) and text else None
-            kept = 0 if encoding is None else len(encoding) if cap is None else min(len(encoding), cap)
-            count = 1 if encoding is None else kept + add_eos
+            count = 1 if encoding is None else len(range(len(encoding))[:cap]) + add_eos
             if not drop_rejected or (encoding is not None and count):
                 rows.append((encoding, count))
         offsets = np.zeros(len(rows) + 1, dtype=np.int32)
@@ -226,7 +237,7 @@ def build_text_table_processor(
         for (encoding, _), start, end in zip(rows, offsets[:-1].tolist(), offsets[1:].tolist(), strict=True):
             if encoding is None:
                 continue
-            input_ids[start : end - add_eos] = encoding.ids[: end - add_eos - start]
+            input_ids[start : end - add_eos] = encoding.ids[:cap]
             if add_eos:
                 input_ids[end - 1] = eos_id
             attention_mask[start:end] = 1

@@ -7,7 +7,7 @@ import pickle
 
 import pyarrow as pa
 import pytest
-from datasets import Dataset
+from datasets import Dataset, Features, Json, Value
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import Whitespace
@@ -16,7 +16,7 @@ from transformers import PreTrainedTokenizerFast
 from halo.data.pipeline import coordinated_map as coordinated_map_module
 from halo.data.pipeline.coordinated_map import _PickledOnceCallable
 from halo.data.pipeline.map_cache_key import _tokenizer_content_sig
-from halo.data.pipeline.rejected_rows import are_valid_token_rows, is_valid_example
+from halo.data.pipeline.rejected_rows import is_valid_example
 from halo.data.pipeline.text_rows import build_text_row_processor, build_text_table_processor
 from halo.data.preprocessed import tokenization
 from halo.data.preprocessed.metadata import PreprocessingConfig
@@ -54,7 +54,7 @@ def _rows(table: pa.Table) -> list[dict]:
 @pytest.mark.cpu
 @pytest.mark.parametrize("append_eos", [True, False])
 @pytest.mark.parametrize("truncate", [True, False])
-@pytest.mark.parametrize("max_length", [1, 4, 64])
+@pytest.mark.parametrize("max_length", [-1, 0, 1, 4, 64])
 @pytest.mark.parametrize("eos_token", ["<eos>", None])
 @pytest.mark.parametrize("text_type", [pa.string(), pa.large_string()])
 def test_table_processor_matches_the_row_processor(append_eos, truncate, max_length, eos_token, text_type):
@@ -83,40 +83,67 @@ def test_table_processor_rejects_a_non_string_column_row_by_row_and_takes_an_emp
 
 
 @pytest.mark.cpu
-def test_no_table_processor_where_the_backend_would_not_encode_as_the_row_call_does():
-    """A slow tokenizer has no backend, and a backend that truncates or pads does so in a bare backend call, where
-    the row processor's ``tokenizer(...)`` call switches both off."""
-    truncating, padding = _fast_tokenizer(), _fast_tokenizer()
-    truncating.backend_tokenizer.enable_truncation(max_length=2)
-    padding.backend_tokenizer.enable_padding(length=8)
+def test_table_processor_encodes_as_the_row_call_does_whatever_state_the_backend_is_left_in():
+    """The row processor's ``tokenizer(...)`` call resets the backend's truncation, padding and special-token
+    splitting on every row; a bare backend call would encode under whatever an earlier call left there."""
+    tokenizer = _fast_tokenizer()
+    tokenizer.pad_token = tokenizer.eos_token
+    process_row = build_text_row_processor(tokenizer, max_length=64)
+    process_table = build_text_table_processor(tokenizer, max_length=64)
+    table = pa.table({"text": ["alpha beta gamma delta", "alpha <eos> beta"]})
+    expected = [process_row({"text": text}) for text in table.column("text").to_pylist()]
 
+    tokenizer("alpha beta gamma", truncation=True, max_length=2, padding="max_length")
+    assert _rows(process_table(table)) == expected
+
+    tokenizer.split_special_tokens = True
+    split = [process_row({"text": text}) for text in table.column("text").to_pylist()]
+    assert split != expected, "the probe needs a text whose ids move with split_special_tokens"
+    assert _rows(process_table(table)) == split
+
+
+@pytest.mark.cpu
+def test_no_table_processor_for_a_slow_tokenizer():
     class _SlowTokenizer:
         is_fast = False
         eos_token_id = 1
 
-    for tokenizer in (truncating, padding, _SlowTokenizer()):
-        assert build_text_table_processor(tokenizer, max_length=8) is None
+    assert build_text_table_processor(_SlowTokenizer(), max_length=8) is None
+
+
+def _text_config(**knobs) -> PreprocessingConfig:
+    return PreprocessingConfig(**{"model_name_or_path": "fake/model", "mode": "text", "max_length": 8, **knobs})
 
 
 @pytest.mark.cpu
-def test_arrow_predicate_matches_the_row_predicate():
-    rows = [
-        {"input_ids": [5, 6], "attention_mask": [1, 1]},
-        {"input_ids": [0], "attention_mask": [0]},
-        {"input_ids": [], "attention_mask": []},
-        {"input_ids": None, "attention_mask": [1]},
-        {"input_ids": [5], "attention_mask": None},
-        {"input_ids": [5, 6, 7], "attention_mask": [0, 0, 1]},
-    ]
-    table = pa.Table.from_pylist(
-        rows, schema=pa.schema({"input_ids": pa.list_(pa.int32()), "attention_mask": pa.list_(pa.int8())})
-    )
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        Dataset.from_dict({"text": ["alpha", "beta"]}).with_format("numpy"),
+        Dataset.from_dict({"text": ["alpha", "beta"]}).with_transform(lambda batch: batch),
+        Dataset.from_dict({"text": ["alpha beta", "", {"k": 1}]}, features=Features({"text": Json()})),
+        Dataset.from_dict({"text": ["alpha"], "input_ids": ["s"], "attention_mask": [1.5]}),
+        Dataset.from_dict({"text": [3, 4]}),
+        Dataset.from_dict({"txt": ["alpha"]}),
+    ],
+    ids=["numpy-format", "transform", "json-text", "source-token-columns", "integer-text", "no-text-column"],
+)
+def test_only_rows_will_do_where_a_batch_would_not_read_what_the_rows_read(dataset):
+    assert tokenization._text_table_processor(_text_config(), _fast_tokenizer(), dataset) is None
 
-    assert are_valid_token_rows(table).to_pylist() == [is_valid_example(row) for row in rows]
-    assert are_valid_token_rows(table.slice(1, 4)).to_pylist() == [is_valid_example(row) for row in rows[1:5]]
-    assert are_valid_token_rows(table.select(["input_ids"])).to_pylist() == [
-        is_valid_example({"input_ids": row["input_ids"]}) for row in rows
-    ]
+
+@pytest.mark.cpu
+def test_batches_bake_plain_and_large_strings_on_the_hf_backend_alone():
+    plain = Dataset.from_dict({"text": ["alpha"], "id": [1]})
+    large = plain.cast(Features({"text": Value("large_string"), "id": Value("int64")}))
+
+    for dataset in (plain, large):
+        assert tokenization._text_table_processor(_text_config(), _fast_tokenizer(), dataset) is not None
+    assert (
+        tokenization._text_table_processor(_text_config(tokenizer_backend="gigatoken"), _fast_tokenizer(), plain)
+        is None
+    )
+    assert tokenization._text_table_processor(_text_config(mode="chat"), _fast_tokenizer(), plain) is None
 
 
 @pytest.mark.cpu

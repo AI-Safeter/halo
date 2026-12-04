@@ -83,20 +83,14 @@ def _template_sig(chat_template: Any) -> str | None:
 def _backend_content(backend: Any) -> str:
     """A fast backend's serialized state without its per-call truncation and padding, which any call with
     ``truncation=``/``padding=`` rewrites: hashed, they would key on the last call and split the writer rank from its
-    peers. They are switched off on the backend for the read and put back, where parsing the state to drop their keys
-    cost three passes over the vocab."""
-    truncation, padding = backend.truncation, backend.padding
-    if truncation is None and padding is None:
+    peers. Read off a copy with both switched off where either is set, since another thread may be encoding with the
+    backend; a backend that has neither set is read as it is, which spares the copy's two passes over the vocab."""
+    if backend.truncation is None and backend.padding is None:
         return backend.to_str()
-    try:
-        backend.no_truncation()
-        backend.no_padding()
-        return backend.to_str()
-    finally:
-        if truncation is not None:
-            backend.enable_truncation(**truncation)
-        if padding is not None:
-            backend.enable_padding(**padding)
+    plain = type(backend).from_str(backend.to_str())
+    plain.no_truncation()
+    plain.no_padding()
+    return plain.to_str()
 
 
 def _tokenizer_content_sig(val: Any) -> str | None:
