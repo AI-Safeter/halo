@@ -9,34 +9,37 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: google/gemma-4-26B-A4B-it
 - Category (optimization tracks): tokenization
 - Reference row (optimization tracks): gemma4-26b-a4b-tokenization-cpu16
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
+- Best-use tracks: none
 - Team lead: @AI-Safeter
 - Branch of the public fork that holds the final code: opt-gemma
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+The raw-text bake encoded one row per map call, returned Python lists, and then filtered the split in a second worker pool. It now encodes each Arrow batch with the tokenizer's fast backend and writes two flat buffers per batch, leaving the rejected rows out in the same map (`halo/data/pipeline/text_rows.py`, `halo/data/preprocessed/tokenization.py`, `halo/data/pipeline/rejected_rows.py`). Map workers started by fork inherit the map callable where each of them unpickled the tokenizer before (`halo/data/pipeline/coordinated_map.py`). The map cache key hashes the tokenizer's state without parsing and re-serializing it (`halo/data/pipeline/map_cache_key.py`). Token ids, row order and column types are unchanged; `tests/cpu/data/test_text_table_processor.py` holds the batch forms to the row forms.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Reference row `gemma4-26b-a4b-tokenization-cpu16`, CPU only, 16 map workers on CPUs 0-15, 3 interleaved repeats per side, base `85b2d5569cf63d621ebe72243f0675e353854675`, head `f8b7064d45ce`: 2,352,947.4 text-tokens/s without the change and 5,055,775.0 with it, a gain of 2.1487. The checks `inputs`, `batch_digests`, `cold_launches` and `whole_launch` passed on every repeat.
+
+- whole sample: 2,352,947.4 → 5,055,775.0 text-tokens/s
+
+Measured outside the Halo image, in a Python 3.12 environment built from `uv.lock`, on a shared host whose other jobs ran throughout; the point's noise margin was 15.6%. The run's files are in `competition/artifacts/opt-gemma/run-f8b7064d`.
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure gemma4-26b-a4b-tokenization-cpu16
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+No GPU is used: 16 CPUs, about 2 minutes. The node's GPUs were H100.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+nothing
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+Only the raw-text bake on the `hf` tokenizer backend takes the batch path; chat and VLM rows, slow tokenizers, the gigatoken backend and a backend that truncates or pads on its own keep the row path. Workers inherit the callable only under the fork start method and not under `TOKENIZERS_PARALLELISM=true`. The tokenizer load and the sample load are unchanged. Not measured in the Halo image at the final commit, on an idle host, or on other tokenizers' rows.
 
 ## Acknowledgment
 
