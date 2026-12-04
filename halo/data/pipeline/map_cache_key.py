@@ -37,10 +37,6 @@ _JSON_COLUMN_TYPING_ID = hashlib.md5("".join(inspect.getsource(map_column_types)
 # Anything else takes the one-time skip warning.
 _SCALAR_TYPES = (str, int, float, bool, type(None))
 
-# Per-call state a fast tokenizer's serialized backend carries (any call with ``truncation=``/``padding=``
-# rewrites it): hashed, it would key on the last call and split the writer rank from its peers.
-_MUTABLE_BACKEND_STATE_KEYS = ("padding", "truncation")
-
 _unfingerprintable_warned: set[tuple[str, str]] = set()
 
 _content_sig_failed_warned: set[str] = set()
@@ -84,6 +80,25 @@ def _template_sig(chat_template: Any) -> str | None:
     return None
 
 
+def _backend_content(backend: Any) -> str:
+    """A fast backend's serialized state without its per-call truncation and padding, which any call with
+    ``truncation=``/``padding=`` rewrites: hashed, they would key on the last call and split the writer rank from its
+    peers. They are switched off on the backend for the read and put back, where parsing the state to drop their keys
+    cost three passes over the vocab."""
+    truncation, padding = backend.truncation, backend.padding
+    if truncation is None and padding is None:
+        return backend.to_str()
+    try:
+        backend.no_truncation()
+        backend.no_padding()
+        return backend.to_str()
+    finally:
+        if truncation is not None:
+            backend.enable_truncation(**truncation)
+        if padding is not None:
+            backend.enable_padding(**padding)
+
+
 def _tokenizer_content_sig(val: Any) -> str | None:
     """Content hash of what a tokenizer does to text: its fast backend's state minus the per-call keys, else its
     vocab. ``None`` when neither is readable, warned once per type when reading raised: the ``name_or_path``
@@ -91,10 +106,7 @@ def _tokenizer_content_sig(val: Any) -> str | None:
     try:
         backend = getattr(val, "backend_tokenizer", None)
         if backend is not None:
-            state = json.loads(backend.to_str())
-            for key in _MUTABLE_BACKEND_STATE_KEYS:
-                state.pop(key, None)
-            return hashlib.md5(json.dumps(state, sort_keys=True).encode()).hexdigest()[:16]
+            return hashlib.md5(_backend_content(backend).encode()).hexdigest()[:16]
         get_vocab = getattr(val, "get_vocab", None)
         if callable(get_vocab):
             return hashlib.md5(json.dumps(sorted(get_vocab().items())).encode()).hexdigest()[:16]

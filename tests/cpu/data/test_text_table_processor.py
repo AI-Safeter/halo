@@ -15,6 +15,7 @@ from transformers import PreTrainedTokenizerFast
 
 from halo.data.pipeline import coordinated_map as coordinated_map_module
 from halo.data.pipeline.coordinated_map import _PickledOnceCallable
+from halo.data.pipeline.map_cache_key import _tokenizer_content_sig
 from halo.data.pipeline.rejected_rows import are_valid_token_rows, is_valid_example
 from halo.data.pipeline.text_rows import build_text_row_processor, build_text_table_processor
 from halo.data.preprocessed import tokenization
@@ -151,6 +152,21 @@ def test_forked_workers_inherit_the_callable_and_other_workers_unpickle_it(monke
     pickled = _PickledOnceCallable(_double, None, "cache-b.arrow")
     assert "cache-b.arrow" not in coordinated_map_module._inherited_map_callables
     assert pickle.loads(pickle.dumps(pickled))(4) == 8
+
+
+@pytest.mark.cpu
+def test_content_signature_ignores_per_call_state_and_leaves_it_as_it_was():
+    tokenizer = _fast_tokenizer()
+    tokenizer.pad_token = tokenizer.eos_token
+    pristine = _tokenizer_content_sig(tokenizer)
+    assert pristine and pristine != _tokenizer_content_sig(_fast_tokenizer(eos_token=None))
+
+    tokenizer("alpha beta gamma", truncation=True, max_length=2, padding="max_length")
+    backend = tokenizer.backend_tokenizer
+    truncation, padding = dict(backend.truncation), dict(backend.padding)
+
+    assert _tokenizer_content_sig(tokenizer) == pristine
+    assert (backend.truncation, backend.padding) == (truncation, padding)
 
 
 if __name__ == "__main__":
