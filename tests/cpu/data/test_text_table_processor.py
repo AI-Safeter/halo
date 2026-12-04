@@ -5,6 +5,7 @@ whose fork-started workers inherit the callable against one that pickles it."""
 
 import pickle
 
+import numpy as np
 import pyarrow as pa
 import pytest
 from datasets import Dataset, Features, Json, Value
@@ -14,7 +15,7 @@ from tokenizers.pre_tokenizers import Whitespace
 from transformers import PreTrainedTokenizerFast
 
 from halo.data.pipeline import coordinated_map as coordinated_map_module
-from halo.data.pipeline.coordinated_map import _PickledOnceCallable
+from halo.data.pipeline.coordinated_map import _PickledOnceCallable, _weighted_cuts
 from halo.data.pipeline.map_cache_key import _tokenizer_content_sig
 from halo.data.pipeline.rejected_rows import is_valid_example
 from halo.data.pipeline.text_rows import build_text_row_processor, build_text_table_processor
@@ -155,6 +156,8 @@ def test_tokenize_dataset_gives_the_same_split_by_batches_and_by_rows(pack_seque
         model_name_or_path="fake/model", mode="text", max_length=6, num_proc=num_proc, pack_sequences=pack_sequences
     )
 
+    # Ranges of a few rows, so the batch map takes many calls and, at two workers, both of them.
+    monkeypatch.setattr(tokenization, "_TEXT_BYTES_PER_RANGE", 64)
     by_batches = tokenize_dataset(dataset, _fast_tokenizer(), config)
     monkeypatch.setattr(tokenization, "build_text_table_processor", lambda **knobs: None)
     by_rows = tokenize_dataset(dataset, _fast_tokenizer(), config)
@@ -162,6 +165,19 @@ def test_tokenize_dataset_gives_the_same_split_by_batches_and_by_rows(pack_seque
     assert by_batches.features == by_rows.features
     assert by_batches.to_dict() == by_rows.to_dict()
     assert len(by_batches) == 5 * 40 and by_batches.format["type"] is None
+
+
+@pytest.mark.cpu
+def test_weighted_cuts_end_each_range_at_the_row_that_fills_it():
+    weights = np.array([1] * 90 + [40] * 10 + [500] + [3] * 50)
+    cuts = _weighted_cuts(weights, 20)
+    shares = np.add.reduceat(weights, cuts[:-1])
+
+    assert cuts[0] == 0 and cuts[-1] == len(weights) and (np.diff(cuts) > 0).all()
+    assert (shares - weights[cuts[1:] - 1] < 20).all()
+    # The first ninety rows weigh 90: four ranges of twenty rows and the rest. The row of 500 is a range alone.
+    assert cuts[:5].tolist() == [0, 20, 40, 60, 80] and shares.max() == 500
+    assert _weighted_cuts(np.array([], dtype=np.int64), 20).tolist() == [0]
 
 
 def _double(value: int) -> int:

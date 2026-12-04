@@ -231,11 +231,18 @@ def _text_table_processor(
 
 def _text_byte_weights(dataset: Dataset, text_field: str) -> np.ndarray:
     """Each row's share of the tokenizing work: its text bytes, and one for the row itself, all a row of no text
-    costs (a null, or any value of a column that holds no strings, which the processor rejects)."""
-    text = dataset.with_format("arrow").select_columns([text_field])[:].column(text_field)
-    if not (pa.types.is_string(text.type) or pa.types.is_large_string(text.type)):
-        return np.ones(len(dataset), dtype=np.int64)
-    return 1 + pc.binary_length(text).fill_null(0).to_numpy().astype(np.int64)
+    costs (a null, or any value of a column that holds no strings, which the processor rejects). Read a batch at a
+    time: a split with an indices mapping copies the rows it reads."""
+    weights = np.ones(len(dataset), dtype=np.int64)
+    text_type = dataset.features.arrow_schema.field(text_field).type
+    if not (pa.types.is_string(text_type) or pa.types.is_large_string(text_type)):
+        return weights
+    filled = 0
+    for batch in dataset.with_format("arrow").select_columns([text_field]).iter(batch_size=10_000):
+        lengths = pc.binary_length(batch.column(text_field)).fill_null(0).to_numpy()
+        weights[filled : filled + len(lengths)] += lengths
+        filled += len(lengths)
+    return weights
 
 
 def _bake_labels(
