@@ -49,7 +49,11 @@ from halo.data.vlm_render import (
 )
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.model_loading.model_preparation import find_generation_config
-from halo.model_loading.tokenizer_backend import install_processor_backend, resolve_tokenizer_backend
+from halo.model_loading.tokenizer_backend import (
+    install_processor_backend,
+    resolve_text_encoder,
+    resolve_tokenizer_backend,
+)
 from halo.model_loading.tokenizer_setup import (
     record_special_token_id,
     reject_unrendered_reasoning_effort,
@@ -220,7 +224,7 @@ def _text_table_processor(
     if config.mode != "text" or config.tokenizer_backend != "hf" or not reads_as_rows_do:
         return None
     return build_text_table_processor(
-        tokenizer=tokenizer,
+        tokenizer=resolve_text_encoder(tokenizer),
         max_length=config.max_length,
         text_field=config.text_field,
         append_eos=config.append_eos,

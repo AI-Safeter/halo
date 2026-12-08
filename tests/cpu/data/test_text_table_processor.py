@@ -1,27 +1,34 @@
 #!/usr/bin/env python
 """The Arrow batch forms of the raw-text bake give what the row forms give: :func:`build_text_table_processor`
-against :func:`build_text_row_processor`, :func:`are_valid_token_rows` against :func:`is_valid_example`, and a map
-whose fork-started workers inherit the callable against one that pickles it."""
+against :func:`build_text_row_processor`, :func:`are_valid_token_rows` against :func:`is_valid_example`, a map whose
+fork-started workers inherit the callable against one that pickles it, and gigatoken's encode against the HF
+tokenizer's."""
 
 import pickle
+import types
 
 import numpy as np
 import pyarrow as pa
 import pytest
 from datasets import Dataset, Features, Json, Value
-from tokenizers import Tokenizer
-from tokenizers.models import WordLevel
-from tokenizers.pre_tokenizers import Whitespace
+from tokenizers import AddedToken, Tokenizer
+from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+from tokenizers.models import BPE, WordLevel
+from tokenizers.normalizers import NFC
+from tokenizers.pre_tokenizers import ByteLevel, Whitespace
+from tokenizers.trainers import BpeTrainer
 from transformers import PreTrainedTokenizerFast
 
 from halo.data.pipeline import coordinated_map as coordinated_map_module
 from halo.data.pipeline.coordinated_map import _PickledOnceCallable, _weighted_cuts
-from halo.data.pipeline.map_cache_key import _tokenizer_content_sig
+from halo.data.pipeline.map_cache_key import _leaf_tokenizer_identity, _tokenizer_content_sig
 from halo.data.pipeline.rejected_rows import is_valid_example
 from halo.data.pipeline.text_rows import build_text_row_processor, build_text_table_processor
 from halo.data.preprocessed import tokenization
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.tokenization import tokenize_dataset
+from halo.model_loading import tokenizer_backend
+from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy, resolve_text_encoder
 
 _WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
 _TEXTS = [
@@ -214,6 +221,106 @@ def test_content_signature_ignores_per_call_state_and_leaves_it_as_it_was():
 
     assert _tokenizer_content_sig(tokenizer) == pristine
     assert (backend.truncation, backend.padding) == (truncation, padding)
+
+
+class _ListsAsAwkward:
+    """The three ``awkward`` calls :meth:`GigatokenTokenizerProxy.encode_texts` makes, over a list of id lists."""
+
+    num = staticmethod(lambda rows: [len(row) for row in rows])
+    flatten = staticmethod(lambda rows: [token for row in rows for token in row])
+    to_numpy = staticmethod(lambda flat: np.asarray(flat, dtype=np.uint32))
+
+
+def _fake_gigatoken(corrupt=None, fails_to_load=False, encoded=None):
+    """A gigatoken whose batch encode is the HF backend's, its ids passed through ``corrupt`` when given; ``encoded``
+    collects every text it encodes."""
+
+    class _Tokenizer:
+        def __init__(self, hf):
+            if fails_to_load:
+                raise ValueError("unsupported post_processor type: WordLevel")
+            self._backend = hf.backend_tokenizer
+
+        def encode_batch(self, texts, parallel):
+            if encoded is not None:
+                encoded.extend(texts)
+            rows = [encoding.ids for encoding in self._backend.encode_batch(texts, add_special_tokens=False)]
+            return [corrupt(row) for row in rows] if corrupt else rows
+
+    return types.SimpleNamespace(Tokenizer=_Tokenizer)
+
+
+@pytest.mark.cpu
+def test_raw_text_encodes_through_gigatoken_only_where_it_loads_and_gives_the_same_ids(monkeypatch):
+    monkeypatch.setattr(tokenizer_backend, "ak", _ListsAsAwkward)
+    tokenizer = _fast_tokenizer()
+
+    monkeypatch.setattr(tokenizer_backend, "gigatoken", None)
+    assert resolve_text_encoder(tokenizer) is tokenizer
+    monkeypatch.setattr(tokenizer_backend, "gigatoken", _fake_gigatoken(fails_to_load=True))
+    assert resolve_text_encoder(tokenizer) is tokenizer
+    # One id off on one probe is enough to keep the HF encode.
+    monkeypatch.setattr(
+        tokenizer_backend, "gigatoken", _fake_gigatoken(corrupt=lambda ids: ids[:-1] if 1 in ids else ids)
+    )
+    assert resolve_text_encoder(tokenizer) is tokenizer
+
+    encoded = []
+    monkeypatch.setattr(tokenizer_backend, "gigatoken", _fake_gigatoken(encoded=encoded))
+    encoder = resolve_text_encoder(tokenizer)
+    assert type(encoder) is GigatokenTokenizerProxy
+    assert encoder.encode_texts([]) == []
+    assert _leaf_tokenizer_identity(encoder) == _leaf_tokenizer_identity(tokenizer), "the same ids, the same cache"
+    # The bake's own wiring: the table processor of a raw-text split encodes every text through gigatoken.
+    process_table = tokenization._text_table_processor(
+        _text_config(max_length=4), tokenizer, Dataset.from_dict({"text": ["alpha"], "id": [1]})
+    )
+    encoded.clear()
+    table = process_table(pa.table({"text": _TEXTS}))
+    assert encoded == [text for text in _TEXTS if text]
+    by_rows = [build_text_row_processor(tokenizer, max_length=4)({"text": text}) for text in _TEXTS]
+    assert _rows(table) == [row for row in by_rows if is_valid_example(row)]
+
+
+@pytest.mark.cpu
+def test_a_single_word_added_token_keeps_the_hf_encode(monkeypatch):
+    """HF matches a single_word token only as a whole word, gigatoken inside words too: the probes, which join tokens
+    with spaces, would not see it."""
+    monkeypatch.setattr(tokenizer_backend, "ak", _ListsAsAwkward)
+    monkeypatch.setattr(tokenizer_backend, "gigatoken", _fake_gigatoken())
+    tokenizer = _fast_tokenizer()
+    assert type(resolve_text_encoder(tokenizer)) is GigatokenTokenizerProxy
+
+    tokenizer.add_tokens([AddedToken("gamma", single_word=True)])
+    assert resolve_text_encoder(tokenizer) is tokenizer
+
+
+@pytest.mark.cpu
+def test_gigatoken_bakes_the_hf_ids_of_a_byte_level_bpe():
+    """The real package, where installed, on a trained byte-level BPE: edge strings and an added special token."""
+    pytest.importorskip("gigatoken")
+    backend = Tokenizer(BPE())
+    backend.pre_tokenizer = ByteLevel(add_prefix_space=False)
+    backend.decoder = ByteLevelDecoder()
+    backend.train_from_iterator(
+        [" ".join(_WORDS * 3), "über naïve façade 😀 한국어", "tabs\tand\nnewlines  "] * 4,
+        BpeTrainer(vocab_size=400, special_tokens=["<eos>"], initial_alphabet=ByteLevel.alphabet()),
+    )
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, eos_token="<eos>")
+    texts = ["alpha beta<eos>gamma", "", "  \n\t😀 über", "zeta" * 200, "<eos>", "unseen ŋ ℵ words"]
+
+    encoder = resolve_text_encoder(tokenizer)
+
+    assert type(encoder) is GigatokenTokenizerProxy
+    expected = tokenizer(texts, add_special_tokens=False, truncation=False)["input_ids"]
+    assert [ids.tolist() for ids in encoder.encode_texts(texts)] == expected
+
+    # Under an NFC normalizer HF matches an added token written decomposed in its composed form too; gigatoken does not.
+    backend.normalizer = NFC()
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, eos_token="<eos>")
+    assert type(resolve_text_encoder(tokenizer)) is GigatokenTokenizerProxy
+    tokenizer.add_tokens([AddedToken("E\u0301DEC", normalized=True)])
+    assert resolve_text_encoder(tokenizer) is tokenizer
 
 
 if __name__ == "__main__":

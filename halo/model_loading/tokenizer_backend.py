@@ -1,18 +1,24 @@
 """Pluggable text→ids backend for dataset tokenization: ``hf`` (default), or ``gigatoken`` (optional extra), a proxy
-encoding through gigatoken's Rust encoder after verifying on a probe set that both produce identical ids."""
+encoding through gigatoken's Rust encoder after verifying on a probe set that both produce identical ids, and the raw
+text encoder, which takes the proxy wherever it gives the HF tokenizer's ids (:func:`resolve_text_encoder`)."""
 
 from __future__ import annotations
 
 import logging
+import unicodedata
 from typing import TYPE_CHECKING, Any, Literal, get_args
+
+import multiprocess
+import numpy as np
 
 if TYPE_CHECKING:
     from transformers import PreTrainedTokenizer
 
 try:
+    import awkward as ak
     import gigatoken
 except ImportError:
-    gigatoken = None
+    ak = gigatoken = None
 
 logger = logging.getLogger(__name__)
 
@@ -30,18 +36,22 @@ _MAX_SPECIAL_TOKEN_PROBES = 8
 _TRUNCATION_PROBE_LENGTH = 4
 
 
+_PROXY_SLOTS = ("_wrapped", "_native", "_compat")
+
+
 def _rebuild_proxy(tokenizer: Any) -> GigatokenTokenizerProxy:
-    """Unpickle hook: recreate the proxy with the Rust backend dropped (rebuilt lazily)."""
+    """Unpickle hook: recreate the proxy with the Rust tokenizer dropped (rebuilt lazily)."""
     proxy = GigatokenTokenizerProxy.__new__(GigatokenTokenizerProxy)
     object.__setattr__(proxy, "_wrapped", tokenizer)
+    object.__setattr__(proxy, "_native", None)
     object.__setattr__(proxy, "_compat", None)
     return proxy
 
 
 class GigatokenTokenizerProxy:
-    """Stand-in for an HF tokenizer encoding via gigatoken. Only ``__call__`` reaches Rust; ``__class__`` reports the
-    wrapped type so ``isinstance`` checks behave. The backend is dropped on pickling and rebuilt lazily in map
-    workers."""
+    """Stand-in for an HF tokenizer encoding via gigatoken: ``__call__`` through gigatoken's HF-compatible adapter,
+    :meth:`encode_texts` through its batch encode. ``__class__`` reports the wrapped type so ``isinstance`` checks
+    behave. The Rust tokenizer is dropped on pickling and rebuilt lazily in map workers."""
 
     def __init__(self, tokenizer: PreTrainedTokenizer) -> None:
         if gigatoken is None:
@@ -50,24 +60,40 @@ class GigatokenTokenizerProxy:
                 "Install the extra: uv pip install 'halo[gigatoken]'."
             )
         object.__setattr__(self, "_wrapped", tokenizer)
-        object.__setattr__(self, "_compat", gigatoken.Tokenizer(tokenizer).as_hf())
+        object.__setattr__(self, "_native", gigatoken.Tokenizer(tokenizer))
+        object.__setattr__(self, "_compat", None)
 
     def __call__(self, text: Any = None, **kwargs: Any) -> Any:
         if self._compat is None:
-            object.__setattr__(self, "_compat", gigatoken.Tokenizer(self._wrapped).as_hf())
+            object.__setattr__(self, "_compat", self._built_native().as_hf())
         return self._compat(text, **kwargs)
+
+    def encode_texts(self, texts: list[str]) -> list[np.ndarray]:
+        """Each text's ids, with no special tokens added and none cut, by gigatoken's batch encode: views into one flat
+        buffer, so no id becomes a Python int. A map worker encodes on its own thread alone."""
+        if not texts:
+            return []
+        # gigatoken spots a worker of the stdlib's multiprocessing, not of multiprocess, which runs Halo's maps.
+        rows = self._built_native().encode_batch(texts, parallel=multiprocess.parent_process() is None)
+        ends = np.cumsum(np.asarray(ak.num(rows)))
+        return np.split(ak.to_numpy(ak.flatten(rows)), ends[:-1])
+
+    def _built_native(self) -> Any:
+        if self._native is None:
+            object.__setattr__(self, "_native", gigatoken.Tokenizer(self._wrapped))
+        return self._native
 
     @property  # type: ignore[misc]
     def __class__(self) -> type:
         return type(self._wrapped)
 
     def __getattr__(self, name: str) -> Any:
-        if name in ("_wrapped", "_compat"):
+        if name in _PROXY_SLOTS:
             raise AttributeError(name)
         return getattr(self._wrapped, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in ("_wrapped", "_compat"):
+        if name in _PROXY_SLOTS:
             object.__setattr__(self, name, value)
         else:
             setattr(self._wrapped, name, value)
@@ -129,6 +155,38 @@ def resolve_tokenizer_backend(tokenizer: PreTrainedTokenizer, backend: str) -> P
     proxy = GigatokenTokenizerProxy(tokenizer)
     _verify_backend_equivalence(tokenizer, proxy)
     logger.info("Tokenizing with the gigatoken backend (IDs verified against %s).", tokenizer.name_or_path)
+    return proxy
+
+
+def _added_token_probes(tokenizer: PreTrainedTokenizer) -> list[str]:
+    """Every added token between word characters, as written and in each Unicode normal form: where the encoders could
+    part, on a token matched inside a word or one a normalizer rewrites before matching."""
+    texts = [f"x{token.content}y" for token in tokenizer.added_tokens_decoder.values()]
+    return texts + [unicodedata.normalize(form, text) for form in ("NFC", "NFD", "NFKC", "NFKD") for text in texts]
+
+
+def resolve_text_encoder(tokenizer: PreTrainedTokenizer) -> PreTrainedTokenizer:
+    """The tokenizer to encode raw text with: a gigatoken proxy where the extra is installed and its batch encode gives
+    ``tokenizer(texts, add_special_tokens=False, truncation=False)``'s ids on every probe, else ``tokenizer``.
+    gigatoken encodes a long document several times faster."""
+    if gigatoken is None:
+        return tokenizer
+    # gigatoken matches an added token anywhere; HF matches a single_word one as a whole word only.
+    if any(token.single_word for token in tokenizer.added_tokens_decoder.values()):
+        logger.info("Encoding raw text with %s: it has a single_word added token.", tokenizer.name_or_path)
+        return tokenizer
+    try:
+        proxy = GigatokenTokenizerProxy(tokenizer)
+    # A tokenizer gigatoken cannot represent: its loader raises ValueError or TypeError, its Rust parser RuntimeError.
+    except (ValueError, TypeError, RuntimeError) as exc:
+        logger.info("Encoding raw text with %s: gigatoken cannot load it (%s).", tokenizer.name_or_path, exc)
+        return tokenizer
+    probes = _equivalence_probes(tokenizer) + _added_token_probes(tokenizer)
+    expected = tokenizer(probes, add_special_tokens=False, truncation=False)["input_ids"]
+    if [list(ids) for ids in proxy.encode_texts(probes)] != expected:
+        logger.info("Encoding raw text with %s: gigatoken's ids differ on a probe.", tokenizer.name_or_path)
+        return tokenizer
+    logger.info("Encoding raw text with gigatoken's encoder (ids verified against %s).", tokenizer.name_or_path)
     return proxy
 
 

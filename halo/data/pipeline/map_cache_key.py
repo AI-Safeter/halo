@@ -139,7 +139,8 @@ def _leaf_tokenizer_identity(val: Any) -> str | None:
         for attr in ("bos_token_id", "eos_token_id", "pad_token_id", "padding_side", "truncation_side")
     )
     source = _tokenizer_content_sig(val) or name_or_path
-    return f"{type(val).__name__}:{source}:{vocab_size}:{length}:{_template_sig(getattr(val, 'chat_template', None))}:{specials}"
+    # __class__, not type(): a gigatoken proxy reports the tokenizer it encodes as, with the same ids.
+    return f"{val.__class__.__name__}:{source}:{vocab_size}:{length}:{_template_sig(getattr(val, 'chat_template', None))}:{specials}"
 
 
 def _tokenizer_identity(val: Any) -> str | None:

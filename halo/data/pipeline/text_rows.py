@@ -1,7 +1,7 @@
 """Text row processors: the per-row chat render and tokenization a coordinated map runs over a text corpus."""
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -21,6 +21,7 @@ from halo.data.conversation import (
     resolve_json_value,
 )
 from halo.data.pipeline.rejected_rows import build_rejection_row
+from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
 from halo.models.introspection.context_window import is_bounded_length
 
 _TEXT_RENDER_KNOBS = (
@@ -184,10 +185,13 @@ def build_text_row_processor(
     return process_row
 
 
-def _encode_texts(tokenizer: PreTrainedTokenizer, texts: list[str]) -> list[Any]:
-    """The backend encodings ``tokenizer(texts, add_special_tokens=False, truncation=False)`` holds. That call first
+def _encode_texts(tokenizer: PreTrainedTokenizer, texts: list[str]) -> list[Sequence[int]]:
+    """Each text's ids as ``tokenizer(texts, add_special_tokens=False, truncation=False)`` gives them. That call first
     sets the backend's truncation, padding and special-token splitting; where they already stand as it would set
     them, the backend encodes directly, by its offsets-free call where it has one: the ids are the same."""
+    # type(), not isinstance(): the proxy spoofs __class__ to the wrapped type.
+    if type(tokenizer) is GigatokenTokenizerProxy:
+        return tokenizer.encode_texts(texts)
     backend = tokenizer.backend_tokenizer
     as_the_call_sets_it = (
         backend.truncation is None
@@ -195,9 +199,9 @@ def _encode_texts(tokenizer: PreTrainedTokenizer, texts: list[str]) -> list[Any]
         and backend.encode_special_tokens == tokenizer.split_special_tokens
     )
     if not as_the_call_sets_it:
-        return tokenizer(texts, add_special_tokens=False, truncation=False).encodings
+        return tokenizer(texts, add_special_tokens=False, truncation=False)["input_ids"]
     encode = getattr(backend, "encode_batch_fast", backend.encode_batch)
-    return encode(texts, add_special_tokens=False)
+    return [encoding.ids for encoding in encode(texts, add_special_tokens=False)]
 
 
 def build_text_table_processor(
@@ -226,7 +230,7 @@ def build_text_table_processor(
         # Per emitted row its kept ids and token count; a rejection row has no ids and the count of its single 0.
         rows = []
         for text in texts:
-            ids = next(encodings).ids[:cap] if isinstance(text, str) and text else None
+            ids = next(encodings)[:cap] if isinstance(text, str) and text else None
             count = 1 if ids is None else len(ids) + add_eos
             if not drop_rejected or (ids is not None and count):
                 rows.append((ids, count))
