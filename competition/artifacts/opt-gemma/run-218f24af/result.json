@@ -384,7 +384,7 @@
      "cpu_seconds": 335.368,
      "launch_seconds": 54.5,
      "cgroup_cpu_seconds": null,
-     "dir": "/tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-1"
+     "dir": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-1"
     },
     {
      "tokens_per_second": 2733832.310630492,
@@ -392,7 +392,7 @@
      "cpu_seconds": 349.229,
      "launch_seconds": 56.3,
      "cgroup_cpu_seconds": null,
-     "dir": "/tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-2"
+     "dir": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-2"
     },
     {
      "tokens_per_second": 2881881.167688119,
@@ -400,7 +400,7 @@
      "cpu_seconds": 341.858,
      "launch_seconds": 53.4,
      "cgroup_cpu_seconds": null,
-     "dir": "/tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-3"
+     "dir": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-3"
     }
    ],
    "head_rate": 5763980.58799754,
@@ -419,7 +419,7 @@
      "cpu_seconds": 162.017,
      "launch_seconds": 36.4,
      "cgroup_cpu_seconds": null,
-     "dir": "/tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/head-1"
+     "dir": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/head-1"
     },
     {
      "tokens_per_second": 5738920.2175197145,
@@ -427,7 +427,7 @@
      "cpu_seconds": 162.218,
      "launch_seconds": 42.2,
      "cgroup_cpu_seconds": null,
-     "dir": "/tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/head-2"
+     "dir": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/head-2"
     },
     {
      "tokens_per_second": 5787625.35748051,
@@ -435,7 +435,7 @@
      "cpu_seconds": 162.011,
      "launch_seconds": 36.7,
      "cgroup_cpu_seconds": null,
-     "dir": "/tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/head-3"
+     "dir": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/head-3"
     }
    ],
    "noise_margin": 0.025326261998945887,

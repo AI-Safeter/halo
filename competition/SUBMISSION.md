@@ -23,7 +23,7 @@ Reference row `gemma4-26b-a4b-tokenization-cpu16`, CPU only, 16 map workers on C
 
 - whole sample: 2,881,881.2 → 5,763,980.6 text-tokens/s
 
-Measured outside the Halo image, in a Python 3.12 environment built from `uv.lock`, on a shared host whose other jobs ran throughout; the point's noise margin was 2.5%. The run's files are in `competition/artifacts/opt-gemma/run-218f24af`.
+Measured outside the Halo image, in a Python 3.12 environment built from `uv.lock`, on a shared host whose other jobs ran throughout; the point's noise margin was 2.5%. The run's files are in `competition/artifacts/opt-gemma/run-218f24af`, with the host's home, virtual environment and scratch paths replaced by `$HF_HOME`, `$VENV` and `$SCRATCH`.
 
 ## How to reproduce
 

@@ -1,11 +1,11 @@
-/home/ubuntu/samuel/white/venv-halo/lib/python3.12/site-packages/torch/cuda/__init__.py:180: UserWarning: CUDA initialization: The NVIDIA driver on your system is too old (found version 12080). Please update your GPU driver by downloading and installing a new version from the URL: http://www.nvidia.com/Download/index.aspx Alternatively, go to: https://pytorch.org to install a PyTorch version that has been compiled with your version of the CUDA driver. (Triggered internally at /pytorch/c10/cuda/CUDAFunctions.cpp:119.)
+$VENV/lib/python3.12/site-packages/torch/cuda/__init__.py:180: UserWarning: CUDA initialization: The NVIDIA driver on your system is too old (found version 12080). Please update your GPU driver by downloading and installing a new version from the URL: http://www.nvidia.com/Download/index.aspx Alternatively, go to: https://pytorch.org to install a PyTorch version that has been compiled with your version of the CUDA driver. (Triggered internally at /pytorch/c10/cuda/CUDAFunctions.cpp:119.)
   return torch._C._cuda_getDeviceCount() > 0
-/home/ubuntu/samuel/white/venv-halo/lib/python3.12/site-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+$VENV/lib/python3.12/site-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
   _cpu_device_warning()
-/home/ubuntu/samuel/white/venv-halo/lib/python3.12/site-packages/fla/utils/hardware.py:157: UserWarning: Triton is not supported on current platform, roll back to CPU.
+$VENV/lib/python3.12/site-packages/fla/utils/hardware.py:157: UserWarning: Triton is not supported on current platform, roll back to CPU.
   _cpu_device_warning()
-2026-12-04 19:20:54,068 INFO Loading tokenizer from /home/ubuntu/samuel/.cache/huggingface/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52
-[INFO|configuration_utils.py:1035] 2026-12-04 19:20:54,068 >> loading configuration file /home/ubuntu/samuel/.cache/huggingface/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52/config.json
+2026-12-04 19:20:54,068 INFO Loading tokenizer from $HF_HOME/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52
+[INFO|configuration_utils.py:1035] 2026-12-04 19:20:54,068 >> loading configuration file $HF_HOME/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52/config.json
 [INFO|configuration_utils.py:1109] 2026-12-04 19:20:54,074 >> Model config Gemma4Config {
   "architectures": [
     "Gemma4ForConditionalGeneration"
@@ -160,8 +160,8 @@
 2026-12-04 19:20:56,678 INFO Tokenizer vocab size: 262144
 2026-12-04 19:20:56,678 INFO Pad token: <pad>
 2026-12-04 19:20:56,678 INFO EOS token: <eos>
-2026-12-04 19:20:56,678 INFO Loading dataset from /tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-2/input/HuggingFaceFW--fineweb-edu-87f09149ef47-100000.parquet
-2026-12-04 19:20:56,678 INFO Loading dataset from local file: /tmp/claude-1001/s/493382832132/scratchpad/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-2/input/HuggingFaceFW--fineweb-edu-87f09149ef47-100000.parquet
+2026-12-04 19:20:56,678 INFO Loading dataset from $SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-2/input/HuggingFaceFW--fineweb-edu-87f09149ef47-100000.parquet
+2026-12-04 19:20:56,678 INFO Loading dataset from local file: $SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-2/input/HuggingFaceFW--fineweb-edu-87f09149ef47-100000.parquet
 Generating train split: 0 examples [00:00, ? examples/s]Generating train split: 100000 examples [00:02, 45999.88 examples/s]Generating train split: 100000 examples [00:02, 45621.70 examples/s]
 2026-12-04 19:20:59,534 INFO   train: 100000 examples
 2026-12-04 19:20:59,534 INFO     columns: ['id', 'text']
@@ -173,8 +173,8 @@
 filtering train (num_proc=16):   0%|          | 0/100000 [00:00<?, ? examples/s]filtering train (num_proc=16):   1%|          | 1000/100000 [00:01<01:42, 964.50 examples/s]filtering train (num_proc=16):   7%|▋         | 7000/100000 [00:01<00:11, 8098.91 examples/s]filtering train (num_proc=16):  13%|█▎        | 13000/100000 [00:01<00:05, 15180.47 examples/s]filtering train (num_proc=16):  18%|█▊        | 18000/100000 [00:01<00:05, 15693.50 examples/s]filtering train (num_proc=16):  24%|██▍       | 24000/100000 [00:01<00:03, 20890.65 examples/s]filtering train (num_proc=16):  31%|███       | 31000/100000 [00:01<00:02, 27836.53 examples/s]filtering train (num_proc=16):  36%|███▌      | 36000/100000 [00:02<00:02, 24320.55 examples/s]filtering train (num_proc=16):  40%|████      | 40000/100000 [00:02<00:02, 25773.19 examples/s]filtering train (num_proc=16):  45%|████▌     | 45000/100000 [00:02<00:01, 28200.98 examples/s]filtering train (num_proc=16):  49%|████▉     | 49000/100000 [00:02<00:01, 29761.72 examples/s]filtering train (num_proc=16):  53%|█████▎    | 53000/100000 [00:02<00:01, 28912.70 examples/s]filtering train (num_proc=16):  57%|█████▋    | 57000/100000 [00:02<00:01, 30096.08 examples/s]filtering train (num_proc=16):  61%|██████    | 61000/100000 [00:02<00:01, 29098.61 examples/s]filtering train (num_proc=16):  65%|██████▌   | 65000/100000 [00:03<00:01, 30367.34 examples/s]filtering train (num_proc=16):  69%|██████▉   | 69000/100000 [00:03<00:01, 27630.78 examples/s]filtering train (num_proc=16):  73%|███████▎  | 73000/100000 [00:03<00:00, 30299.76 examples/s]filtering train (num_proc=16):  77%|███████▋  | 77000/100000 [00:03<00:00, 32330.71 examples/s]filtering train (num_proc=16):  81%|████████  | 81000/100000 [00:03<00:00, 28564.18 examples/s]filtering train (num_proc=16):  85%|████████▌ | 85250/100000 [00:03<00:00, 31605.76 examples/s]filtering train (num_proc=16):  90%|████████▉ | 89500/100000 [00:03<00:00, 30924.85 examples/s]filtering train (num_proc=16):  95%|█████████▌| 95000/100000 [00:03<00:00, 34797.46 examples/s]filtering train (num_proc=16): 100%|█████████▉| 99500/100000 [00:04<00:00, 31039.60 examples/s]filtering train (num_proc=16): 100%|██████████| 100000/100000 [00:04<00:00, 22608.25 examples/s]
 2026-12-04 19:21:31,936 INFO [filter operation (filtering train)] Main (rank 0) completed
 2026-12-04 19:21:31,936 INFO Filtered out 0/100000 examples (0.0%) rejected during tokenization of 'train' (rows over max_length=4096)
-2026-12-04 19:21:34,030 INFO Loading tokenizer from /home/ubuntu/samuel/.cache/huggingface/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52
-[INFO|configuration_utils.py:1035] 2026-12-04 19:21:34,031 >> loading configuration file /home/ubuntu/samuel/.cache/huggingface/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52/config.json
+2026-12-04 19:21:34,030 INFO Loading tokenizer from $HF_HOME/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52
+[INFO|configuration_utils.py:1035] 2026-12-04 19:21:34,031 >> loading configuration file $HF_HOME/hub/models--google--gemma-4-26B-A4B-it/snapshots/4d7ae4984b7db7de8f8457170b3f1a419ee76d52/config.json
 [INFO|configuration_utils.py:1109] 2026-12-04 19:21:34,037 >> Model config Gemma4Config {
   "architectures": [
     "Gemma4ForConditionalGeneration"
