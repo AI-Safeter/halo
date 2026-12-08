@@ -3,6 +3,7 @@
 ``main()`` in a fresh subprocess so the accelerate singleton starts unset. A ``--num_shards N`` publish must be
 what the sharded loader hands ``N`` DP ranks, every row exactly once."""
 
+import gc
 import json
 import os
 import signal
@@ -352,6 +353,23 @@ def test_the_bake_leaves_no_map_cache_behind_and_stores_no_full_sequence_labels(
         assert left == [], f"the bake left map caches behind: {left}"
         features = load_preprocessed_dataset(out)["train"].features
         assert set(features) == {"input_ids", "seq_lengths"}, features
+
+
+@pytest.mark.parametrize("collecting", [True, False])
+def test_the_tokenizer_loads_with_the_collector_held_off_and_leaves_it_as_it_was(collecting, monkeypatch):
+    seen = []
+
+    def from_pretrained(*args, **kwargs):
+        seen.append(gc.isenabled())
+        return word_level_tokenizer()
+
+    monkeypatch.setattr(prepare_dataset_tool.AutoTokenizer, "from_pretrained", from_pretrained)
+    (gc.enable if collecting else gc.disable)()
+    try:
+        prepare_dataset_tool.load_tokenizer(PreprocessingConfig(model_name_or_path="fake/model", mode="text"))
+        assert seen == [False] and gc.isenabled() is collecting
+    finally:
+        gc.enable()
 
 
 if __name__ == "__main__":
