@@ -12,7 +12,9 @@ argument, with `--key=value` overrides after it.
 
 The pipeline loads the input from S3, the HuggingFace Hub or a local path and tokenizes it with the tokenizer or VLM
 processor. It then optionally packs the rows (text SFT only) and shards them Megatron-LM style, and saves the result
-to S3, the Hub or a local path.
+to S3, the Hub or a local path. A non-VLM tokenizer loads on a background thread while the input loads
+(`halo/model_loading/background_tokenizer.py`): `load_tokenizer` returns a stand-in whose first use waits for the
+load and raises what it raised, and a fork waits for an unfinished load.
 
 > [!WARNING]
 > **`--max_length` must equal the training config's `max_length` exactly**

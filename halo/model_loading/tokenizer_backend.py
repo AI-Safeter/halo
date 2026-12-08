@@ -86,8 +86,7 @@ class GigatokenTokenizerProxy:
 
     def serialized_backend(self) -> str | None:
         """The fast backend's ``to_str()`` the encoder was built from, where the backend had neither truncation nor
-        padding set then and has neither now (``to_str()`` carries both), else None: spares a reader its own
-        serialization, which takes about as long as the build's."""
+        padding set then and has neither now (``to_str()`` carries both), else None."""
         backend = getattr(self._wrapped, "backend_tokenizer", None)
         if backend is None or backend.truncation is not None or backend.padding is not None:
             return None

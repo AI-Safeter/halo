@@ -317,6 +317,8 @@ def test_gigatoken_bakes_the_hf_ids_of_a_byte_level_bpe():
     # The cache key hashes the serialization the encoder was built from, which is the backend's own.
     assert encoder.serialized_backend() == tokenizer.backend_tokenizer.to_str()
     assert _tokenizer_content_sig(encoder) == _tokenizer_content_sig(tokenizer)
+    # A map worker's copy, which reads the backend again, keys alike.
+    assert _tokenizer_content_sig(pickle.loads(pickle.dumps(encoder))) == _tokenizer_content_sig(encoder)
     # Truncation rides in to_str(): with it set, the key reads the backend again, without it.
     tokenizer.backend_tokenizer.enable_truncation(8)
     assert encoder.serialized_backend() is None
