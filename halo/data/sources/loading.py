@@ -3,8 +3,10 @@
 import hashlib
 import os
 import pickle
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 
+import datasets.config
 from datasets import Dataset, DatasetDict, concatenate_datasets, load_dataset, load_from_disk
 
 from halo.data.pipeline.coordinated_map import datasets_cache_dir, run_load_rank_first
@@ -58,6 +60,18 @@ _DEFAULT_DATA_SEED = 42
 _UNDECLARED = object()
 
 
+@contextmanager
+def _without_load_count() -> Iterator[None]:
+    """Turns off the Hub request ``datasets`` sends to count each use of a packaged builder (parquet, json), which a
+    local file load otherwise waits on."""
+    counting = datasets.config.HF_UPDATE_DOWNLOAD_COUNTS
+    datasets.config.HF_UPDATE_DOWNLOAD_COUNTS = False
+    try:
+        yield
+    finally:
+        datasets.config.HF_UPDATE_DOWNLOAD_COUNTS = counting
+
+
 def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
     """S3 URI, Hub (``id:config`` suffix) or local path, auto-detected."""
     source_type, _bucket, key = parse_dataset_source(path)
@@ -91,7 +105,8 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
             logger.info(f"Loading dataset from local {'file' if builder else 'path'}: {key}")
         try:
             if builder is not None:
-                return load_dataset(builder, data_files=key, keep_in_memory=False)
+                with _without_load_count():
+                    return load_dataset(builder, data_files=key, keep_in_memory=False)
             return load_from_disk(key, keep_in_memory=False)
         except (FileNotFoundError, OSError, ValueError) as e:
             raise FileNotFoundError(
