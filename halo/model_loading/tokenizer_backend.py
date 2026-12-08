@@ -36,7 +36,7 @@ _MAX_SPECIAL_TOKEN_PROBES = 8
 _TRUNCATION_PROBE_LENGTH = 4
 
 
-_PROXY_SLOTS = ("_wrapped", "_native", "_compat")
+_PROXY_SLOTS = ("_wrapped", "_native", "_compat", "_plain_source")
 
 
 def _rebuild_proxy(tokenizer: Any) -> GigatokenTokenizerProxy:
@@ -45,6 +45,7 @@ def _rebuild_proxy(tokenizer: Any) -> GigatokenTokenizerProxy:
     object.__setattr__(proxy, "_wrapped", tokenizer)
     object.__setattr__(proxy, "_native", None)
     object.__setattr__(proxy, "_compat", None)
+    object.__setattr__(proxy, "_plain_source", None)
     return proxy
 
 
@@ -59,9 +60,14 @@ class GigatokenTokenizerProxy:
                 "tokenizer_backend='gigatoken' requires the gigatoken package. "
                 "Install the extra: uv pip install 'halo[gigatoken]'."
             )
+        backend = getattr(tokenizer, "backend_tokenizer", None)
+        plain = backend is not None and backend.truncation is None and backend.padding is None
+        native = gigatoken.Tokenizer(tokenizer)
+        source = getattr(native, "_hf_json", None)
         object.__setattr__(self, "_wrapped", tokenizer)
-        object.__setattr__(self, "_native", gigatoken.Tokenizer(tokenizer))
+        object.__setattr__(self, "_native", native)
         object.__setattr__(self, "_compat", None)
+        object.__setattr__(self, "_plain_source", source if plain and isinstance(source, str) else None)
 
     def __call__(self, text: Any = None, **kwargs: Any) -> Any:
         if self._compat is None:
@@ -77,6 +83,15 @@ class GigatokenTokenizerProxy:
         rows = self._built_native().encode_batch(texts, parallel=multiprocess.parent_process() is None)
         ends = np.cumsum(np.asarray(ak.num(rows)))
         return np.split(ak.to_numpy(ak.flatten(rows)), ends[:-1])
+
+    def serialized_backend(self) -> str | None:
+        """The fast backend's ``to_str()`` the encoder was built from, where the backend had neither truncation nor
+        padding set then and has neither now (``to_str()`` carries both), else None: spares a reader its own
+        serialization, which takes about as long as the build's."""
+        backend = getattr(self._wrapped, "backend_tokenizer", None)
+        if backend is None or backend.truncation is not None or backend.padding is not None:
+            return None
+        return self._plain_source
 
     def _built_native(self) -> Any:
         if self._native is None:

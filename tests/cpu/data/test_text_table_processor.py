@@ -314,6 +314,18 @@ def test_gigatoken_bakes_the_hf_ids_of_a_byte_level_bpe():
     assert type(encoder) is GigatokenTokenizerProxy
     expected = tokenizer(texts, add_special_tokens=False, truncation=False)["input_ids"]
     assert [ids.tolist() for ids in encoder.encode_texts(texts)] == expected
+    # The cache key hashes the serialization the encoder was built from, which is the backend's own.
+    assert encoder.serialized_backend() == tokenizer.backend_tokenizer.to_str()
+    assert _tokenizer_content_sig(encoder) == _tokenizer_content_sig(tokenizer)
+    # Truncation rides in to_str(): with it set, the key reads the backend again, without it.
+    tokenizer.backend_tokenizer.enable_truncation(8)
+    assert encoder.serialized_backend() is None
+    assert _tokenizer_content_sig(encoder) == _tokenizer_content_sig(tokenizer)
+    # Built with it set, the encoder's serialization carries it for good.
+    built_truncating = GigatokenTokenizerProxy(tokenizer)
+    tokenizer.backend_tokenizer.no_truncation()
+    assert built_truncating.serialized_backend() is None
+    assert resolve_text_encoder(tokenizer).serialized_backend() == tokenizer.backend_tokenizer.to_str()
 
     # Under an NFC normalizer HF matches an added token written decomposed in its composed form too; gigatoken does not.
     backend.normalizer = NFC()

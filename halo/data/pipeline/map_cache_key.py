@@ -18,6 +18,7 @@ from transformers import ProcessorMixin
 
 from halo.data.pipeline import map_column_types
 from halo.log import warn_once
+from halo.model_loading.tokenizer_backend import GigatokenTokenizerProxy
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,10 @@ def _tokenizer_content_sig(val: Any) -> str | None:
     vocab. ``None`` when neither is readable, warned once per type when reading raised: the ``name_or_path``
     fallback then misses the cache on every resume leg and reuses it across a same-path content change."""
     try:
+        # type(), not isinstance(): the proxy spoofs __class__ to the wrapped type.
+        source = val.serialized_backend() if type(val) is GigatokenTokenizerProxy else None
+        if source is not None:
+            return hashlib.md5(source.encode()).hexdigest()[:16]
         backend = getattr(val, "backend_tokenizer", None)
         if backend is not None:
             return hashlib.md5(_backend_content(backend).encode()).hexdigest()[:16]
