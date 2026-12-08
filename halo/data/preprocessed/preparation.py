@@ -14,6 +14,7 @@ from halo.data.preprocessed.shard_index import SHARD_INDEX_FILE, ShardIndex, Sha
 from halo.data.preprocessed.tokenization import resolve_label_eos_token_ids, tokenize_dataset, tokenize_vlm_dataset
 from halo.data.sources.paths import METADATA_FILE, eval_split_name
 from halo.data.vlm_detection import carried_image_columns
+from halo.model_loading.background_tokenizer import resolve_loaded_tokenizer
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 
 logger = logging.getLogger(__name__)
@@ -201,6 +202,7 @@ def preprocess_dataset(
             f"for an unsharded dataset, which trains with a placeholder test split taken from train."
         )
 
+    tokenizer_or_processor = resolve_loaded_tokenizer(tokenizer_or_processor)
     # The VLM tokenization takes the processor itself; the metadata needs the tokenizer it wraps.
     tokenizer = resolve_tokenizer(tokenizer_or_processor) if config.is_vlm else tokenizer_or_processor
     # Before any tokenization pass: the set reads the model config, and an unreadable one would surface only later.

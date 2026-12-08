@@ -2,6 +2,7 @@
 arguments, input, staging and the publish to a local path, S3 or the Hub."""
 
 import contextlib
+import functools
 import gc
 import hashlib
 import logging
@@ -29,6 +30,7 @@ from halo.data.sources.paths import EVAL_SPLIT_NAMES, METADATA_FILE, parse_datas
 from halo.data.sources.s3_client import S3Client
 from halo.data.vlm_render import apply_image_pixel_bounds
 from halo.hardware import available_cpu_count
+from halo.model_loading.background_tokenizer import BackgroundLoadedTokenizer
 from halo.model_loading.tokenizer_setup import adopt_tokenizer_chat_template, resolve_tokenizer, set_run_chat_template
 
 logger = logging.getLogger(__name__)
@@ -96,8 +98,7 @@ def _paused_collector():
             gc.enable()
 
 
-def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
-    logger.info(f"Loading tokenizer from {config.model_name_or_path}")
+def _load_configured_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
     with _paused_collector():
         tokenizer = AutoTokenizer.from_pretrained(
             config.model_name_or_path, trust_remote_code=config.trust_remote_code
@@ -109,6 +110,13 @@ def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
     logger.info(f"EOS token: {tokenizer.eos_token}")
 
     return tokenizer
+
+
+def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
+    """The tokenizer with its recorded overrides, loading on a background thread: a tool that reads its input next
+    does both at once, and the first use of the returned stand-in waits for the load."""
+    logger.info(f"Loading tokenizer from {config.model_name_or_path}")
+    return BackgroundLoadedTokenizer(functools.partial(_load_configured_tokenizer, config))
 
 
 def load_vlm_processor(config: PreprocessingConfig):

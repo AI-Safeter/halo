@@ -17,6 +17,7 @@ from datasets import Dataset, DatasetDict
 from halo.data.preprocessed import prepare_dataset_tool
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.sources.loading import load_preprocessed_dataset
+from halo.model_loading.background_tokenizer import resolve_loaded_tokenizer
 from tests.common.repo import REPO_ROOT
 from tests.common.tiny_models import word_level_tokenizer
 
@@ -366,7 +367,10 @@ def test_the_tokenizer_loads_with_the_collector_held_off_and_leaves_it_as_it_was
     monkeypatch.setattr(prepare_dataset_tool.AutoTokenizer, "from_pretrained", from_pretrained)
     (gc.enable if collecting else gc.disable)()
     try:
-        prepare_dataset_tool.load_tokenizer(PreprocessingConfig(model_name_or_path="fake/model", mode="text"))
+        tokenizer = prepare_dataset_tool.load_tokenizer(
+            PreprocessingConfig(model_name_or_path="fake/model", mode="text")
+        )
+        resolve_loaded_tokenizer(tokenizer)
         assert seen == [False] and gc.isenabled() is collecting
     finally:
         gc.enable()
