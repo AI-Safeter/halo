@@ -1,13 +1,13 @@
 {
  "mode": "tokenization",
- "tokenize_s": 38.075,
- "load_s": 5.297,
- "cpu_seconds": 348.947,
+ "tokenize_s": 8.617,
+ "load_s": 4.386,
+ "cpu_seconds": 22.77,
  "cgroup_cpu_seconds": null,
  "cgroup_outside_run": null,
  "tokenized_rows": 100000,
  "total_tokens": 103527061,
- "tokens_per_second": 2719062.2371475943,
+ "tokens_per_second": 12014723.153379863,
  "content_sha256": "dae5e4493a27859e2b32382bb5dc99205eb24b3ef391b0a552054c3283387cab",
  "batch_digests": {
   "0": [
@@ -410,7 +410,7 @@
  "digest_block_rows": 256,
  "input_rows": 100000,
  "sample": {
-  "path": "$SCRATCH/ref/results/gemma4-26b-a4b-tokenization-cpu16/sample/base-3/input/HuggingFaceFW--fineweb-edu-87f09149ef47-100000.parquet",
+  "path": "$SCRATCH/ref/results/gemma4-giga-run16/sample/head-3/input/HuggingFaceFW--fineweb-edu-87f09149ef47-100000.parquet",
   "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf"
  },
  "workers": 16,
@@ -435,14 +435,14 @@
   15
  ],
  "loadavg_start": [
-  35.53125,
-  32.88232421875,
-  30.6318359375
+  32.53173828125,
+  32.39794921875,
+  34.119140625
  ],
  "loadavg_end": [
-  36.921875,
-  33.55712890625,
-  30.9619140625
+  30.9296875,
+  32.05078125,
+  33.9775390625
  ],
  "env": {
   "HALO_DATASET_NUM_PROC": "16",
@@ -455,7 +455,7 @@
  "tokenizer_backend": "hf",
  "max_length": 4096,
  "packing_strategy": "bfd",
- "halo_commit": null,
+ "halo_commit": "9b0ae6baccbb138c75536b13b9edc22aee43aee8",
  "versions": {
   "python": "3.12.15",
   "transformers": "5.24.1",
@@ -466,5 +466,5 @@
  "world_size": null,
  "gpu_name": null,
  "script": "scripts/before_training/prepare_dataset.py",
- "config_sha256": "438d4018d1b50ba6b0b036588603fc6a344107f328181dbe38310be39a4c2450"
+ "config_sha256": "7c457165387d9d9bffb3b7133731e6a6bb1081489cfb92e91f903ea752e08cf6"
 }
