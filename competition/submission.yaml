@@ -38,10 +38,12 @@ description: >-
   The raw-text bake (halo/data/preprocessed/tokenization.py, halo/data/pipeline/text_rows.py) encoded one row per
   map call and returned Python lists, then filtered the split in a second worker pool. For a plain string column
   it now encodes each Arrow batch with the fast backend and writes two flat buffers per batch, leaving the
-  rejected rows out in the same map. Map workers started by fork inherit the callable where they unpickled the
-  tokenizer before (halo/data/pipeline/coordinated_map.py), and the map cache key hashes the tokenizer state
-  without parsing it (halo/data/pipeline/map_cache_key.py). The token ids, row order and column types are
-  unchanged.
+  rejected rows out in the same map. The map's rows are shared among its workers by text bytes rather than by row
+  count, so no worker gets the longest share. Map workers started by fork inherit the callable where they
+  unpickled the tokenizer before (halo/data/pipeline/coordinated_map.py), and the map cache key hashes the
+  tokenizer state without parsing it (halo/data/pipeline/map_cache_key.py). A local data file loads without the
+  Hub request datasets sends to count a builder's use (halo/data/sources/loading.py). The token ids, row order and
+  column types are unchanged.
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -77,29 +79,29 @@ run:
 result:
   metric: "text-tokens per second over the whole pinned text sample, on 16 pinned CPUs"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "text-tokens/s"
-  baseline: 2881881.2    # headline number WITHOUT your change (base commit, or the base model)
-  value: 5763980.6       # the same WITH it
+  baseline: 2719062.2    # headline number WITHOUT your change (base commit, or the base model)
+  value: 5525084.3       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: null
   conditions: >-
     reference row gemma4-26b-a4b-tokenization-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map
     workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3
     interleaved repeats per side, base 85b2d5569cf63d621ebe72243f0675e353854675, head
-    218f24af, gain 2.0001 (+100.01%): the geometric mean of the speedups of the 1 points both sides fit, a
+    61067522, gain 2.0320 (+103.20%): the geometric mean of the speedups of the 1 points both sides fit, a
     point within noise counted as 1.0 (none). Not measured: none. Checks passed on every repeat: inputs,
     batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the head's
-    warm-up launch: whole sample 54.5/36.7, 67.2. Seconds the head's median saves in the clock and from launch to
-    exit: whole sample 18.0/17.8. The head's warm-up launch in the clock over its measured median: whole sample
-    1.75. CPU seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.59/0.56 by
+    warm-up launch: whole sample 57.0/41.0, 38.7. Seconds the head's median saves in the clock and from launch to
+    exit: whole sample 19.3/16.0. The head's warm-up launch in the clock over its measured median: whole sample
+    0.90. CPU seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.57/0.55 by
     process tree, -/- by cgroup. Measured outside the Halo image, in a Python 3.12 environment built from uv.lock
     (datasets 5.0.1, tokenizers 0.23.1, transformers 5.24.1), on a shared host (Xeon Gold 6448Y) whose other
-    jobs ran throughout: the noise margin of the point was 2.5%.
+    jobs ran throughout: the noise margin of the point was 5.2%.
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
   points:
-    - {label: "whole sample", baseline: 2881881.2, value: 5763980.6}
+    - {label: "whole sample", baseline: 2719062.2, value: 5525084.3}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -175,10 +177,10 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["competition/artifacts/opt-gemma/run-218f24af"]       # paths with logs, traces or profiles
+artifacts: ["competition/artifacts/opt-gemma/run-61067522"]       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-fable-5-2"}, {name: "Mistral Vibe", model: "Mistral Large 4"}]          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: "An earlier run of the first change alone (commit 810ae32b) in the Halo image hopper-1.3.0 on a 20-CPU Modal container read 1.423 with all four checks passed; its files are not in this repository."           # free form: anything else the judges should know
-limitations: "Only the raw-text bake (mode: text) of a plain string column of an unformatted dataset on the hf tokenizer backend takes the batch path; chat and VLM rows, slow tokenizers, the gigatoken backend, formatted datasets, other column types and a source with an input_ids or attention_mask column keep the row path. Workers inherit the callable only under the fork start method. The tokenizer load and the sample load, about a third of the head clock, are unchanged. Not measured in the Halo image at the final commit, on an idle host, or on other tokenizers' rows."
+limitations: "Only the raw-text bake (mode: text) of a plain string column of an unformatted dataset on the hf tokenizer backend takes the batch path; chat and VLM rows, slow tokenizers, the gigatoken backend, formatted datasets, other column types and a source with an input_ids or attention_mask column keep the row path. Workers inherit the callable only under the fork start method. The tokenizer load and the Parquet decode of the sample, about a third of the head clock, are unchanged; a load from the Hub still sends its count request. Not measured in the Halo image at the final commit, on an idle host, or on other tokenizers' rows."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
